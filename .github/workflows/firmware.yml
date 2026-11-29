@@ -1,0 +1,57 @@
+name: firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  avatar:
+    # Fast host-side check of Tamy's renderer: strict build, sanitizers, GIFs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Every animation under ASan and UBSan
+        run: |
+          sdk=third_party/muse-gadget-sdk/esp32
+          cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I $sdk/components/muse $sdk/tools/muse/anim.c tamy/avatar/muse_pixel.c \
+            -lm -o /tmp/tamy_anim
+          mkdir -p /tmp/frames && /tmp/tamy_anim /tmp/frames
+      - name: Strict compile and GIFs
+        run: |
+          python3 -m pip install --quiet pillow
+          tools/preview.sh build/avatar-gifs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: avatar-gifs
+          path: build/avatar-gifs
+
+  build:
+    runs-on: ubuntu-latest
+    needs: avatar
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Build for the Waveshare 1.75C
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.3
+          target: esp32s3
+          path: third_party/muse-gadget-sdk/esp32
+          # The container's git runs as another user than the checkout's owner.
+          command: >-
+            git config --global --add safe.directory '*' &&
+            ../../../tools/build.sh build s3 ||
+            { tail -50 /tmp/muse_build_s3.log; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-s3
+          path: |
+            third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/*.bin
+            third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/flash_args
+            third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/bootloader/*.bin
+            third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/partition_table/*.bin

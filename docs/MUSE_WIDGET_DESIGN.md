@@ -2,7 +2,7 @@
 
 A Tamagotchi-style Muse companion on the Waveshare ESP32-S3-Touch-AMOLED-1.75C, built on Meta's official **Muse Gadget SDK**.
 
-Status: design only. Nothing has been built or flashed. Status tags are the same as in `KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or third-party, [A] assumption.
+Status (2026-11-28): the SDK is a pinned submodule, the firmware with Tamy and the overlay builds for the 1.75C on ESP-IDF v6.0.3, and Tamy runs in the SDK's simulator as the 1.75C. Nothing has been flashed yet: no board was attached. Status tags are the same as in `KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or third-party, [A] assumption.
 
 Researched: 2026-11-29, against `facebookincubator/muse-gadget-sdk` commit `440e06f` (2026-11-27), `esp32/version.txt` 1.0.0.
 
@@ -82,7 +82,7 @@ No bridge. The device talks directly to the user's Muse VM through the SDK.
 
 Changes by Tamygotchi, smallest first:
 
-1. **Character:** our own `muse_pixel.c` (64 × 64, the same state set). Prototype in the SDK's desktop simulator (`esp32/simulator/`, CMake + SDL). Note the simulator window is 412 × 412 (SenseCAP Watcher), not 466 × 466.
+1. **Character:** our own `muse_pixel.c` (64 × 64, the same state set). Prototype in the SDK's desktop simulator (`esp32/simulator/`, CMake + SDL), which runs the production UI. Its default window is 412 × 412 (SenseCAP Watcher); `MUSE_SIM_BOARD=w175` gives this board's 466 × 466 round panel with side keys, and `tools/sim.sh` sets it.
 2. **Config overlay:** `sdkconfig.tamygotchi`, loaded last in the `SDKCONFIG_DEFAULTS` chain (e.g. default volume, `CONFIG_MUSE_REPLY_NOTIFY`).
 3. **Activity (R4):** a small patch to `muse_chat_session.cpp` `on_event()`. Status events that aren't ours go to the UI as "working" / "done" instead of being dropped. Plus an activity list screen.
 4. **Pet mechanics:** mood and needs driven by activity and interaction, kept on the device (NVS).
@@ -101,34 +101,62 @@ Changes by Tamygotchi, smallest first:
 
 ---
 
-## 6. Repository layout (proposal)
+## 6. Repository layout
 
 Keep the SDK as a pinned **git submodule** and keep our changes as an overlay. Upstream moves fast (last commit 2026-11-27), so a small, explicit diff is easier to rebase than a fork.
 
 ```
 .
-├── third_party/muse-gadget-sdk/   # submodule, pinned commit
+├── third_party/muse-gadget-sdk/   # submodule, pinned at 440e06f
 ├── tamy/
-│   ├── avatar/muse_pixel.c        # our character (copied into the SDK's gitignored avatar dir at build)
-│   ├── sdkconfig.tamygotchi       # last overlay
-│   └── patches/                   # small upstream patches (R4 activity), applied with git apply
-├── tools/build.sh                 # apply overlay → tools/muse/board.sh build s3 → flash
-├── .github/workflows/firmware.yml # espressif/esp-idf-ci-action@v1, esp_idf_version v6.0.3
+│   ├── avatar/muse_pixel.c        # Tamy, our character; copied into the SDK's gitignored avatar dir
+│   ├── sdkconfig.tamygotchi       # last sdkconfig overlay
+│   ├── sdkconfig.probe            # M2 probe overlay (TAMY_PROBE=1)
+│   └── patches/                   # small upstream patches, applied with git apply
+│       ├── 0001-board-sh-extra-defaults.patch
+│       └── 0002-chat-session-event-probe.patch
+├── tools/
+│   ├── setup.sh                   # submodule, brew tools, .venv; `idf` adds ESP-IDF v6.0.3
+│   ├── env.sh                     # shared paths and overlay steps (sourced)
+│   ├── build.sh                   # build | flash | monitor | token [s3]; `stock` for the SDK as shipped
+│   ├── sim.sh                     # build | run | shots | test: the SDK simulator as the 1.75C
+│   ├── preview.sh                 # strict compiles (host + firmware GCC) + GIFs of every animation
+│   └── sdk_token.py               # SDK token over serial, the web flasher's handshake
+├── .github/workflows/firmware.yml # avatar checks (ASan/UBSan, GIFs), then IDF v6.0.3 build
 └── docs/
 ```
 
-Never commit the SDK token. Pass it at build time or over serial.
+Toolchains live under `~/Developer`, not `~/`: ESP-IDF in `~/Developer/esp/esp-idf-v6`, its tools in `~/Developer/esp/espressif` (`IDF_TOOLS_PATH`). `tools/build.sh` uses them when no ESP-IDF is active (`TAMY_IDF` overrides). Build outputs: `esp32/build-muse-waveshare-s3-175c-tamy[-probe]/` in the submodule; `build/` (GIFs, simulator, screenshots) and `.venv/` in this repo, all ignored.
 
----
+Never commit the SDK token. Pass it over serial (`>sdk_token=mgst_…`).
+
+### 6.1 How the overlay hooks in
+
+| Piece | Mechanism | Status |
+|---|---|---|
+| Avatar | The SDK builds `esp32/components/muse/avatar/muse_pixel.c` instead of its default when the file exists (`components/muse/CMakeLists.txt`, "Custom avatar" in the build log). That directory is gitignored upstream | [V] |
+| sdkconfig | `board.sh` has no hook for extra overlays, so `0001-board-sh-extra-defaults.patch` adds `MUSE_EXTRA_DEFAULTS` (appended last to `SDKCONFIG_DEFAULTS`) and `MUSE_BUILD_SUFFIX` (build dir `build-muse-<profile>-tamy/`). The suffix matters: ESP-IDF applies defaults only to options missing from an existing `sdkconfig`, so a stock build dir would mask the overlay | [V] patch applies to `440e06f` |
+| Overlay content | `CONFIG_MUSE_REPLY_NOTIFY=y` (wake and ping on a late voice-note reply). Model ID left as upstream so pairing is unaffected | [V] in the built `sdkconfig` |
+| Event probe (M2) | `0002-chat-session-event-probe.patch` adds `CONFIG_TAMY_EVENT_PROBE` (default n) and one `tamy.probe` log line per `/chat/subscribe` event in `on_event()`: name, seq, turn phase, pending flag, parent message, and the payload of `agent.status` / `task.status`. Text deltas are counted, not printed. `TAMY_PROBE=1 tools/build.sh build` turns it on, in its own build dir | [V] builds; compiled out of normal builds |
+
+### 6.2 Tamy, the character
+
+`tamy/avatar/muse_pixel.c` keeps the default renderer's structure (palette blending, Q12 fields and LUTs, outline pass, `set_size` / `scale`, `muse_speaking.h` choreography), as `tools/muse/avatar_prompt.md` requires, and replaces the look:
+
+- Egg-shaped mint body (superellipse, exponents 2.2 top / 2.7 base), sparse darker speckles from a stable hash, cream belly patch, nub arms, small feet; face drawn straight on the body (no hood or face panel); tall eyes with a two-pixel shine.
+- A two-leaf sprout on the head, the character's tell: it unfurls at the end of BOOT, perks up and opens with the voice in LISTENING, twitches leaf by leaf in THINKING, flutters in working, wilts in ERROR, folds down in OFF and wiggles when petted.
+- Per-mode schemes and the working scheme are the SDK defaults.
+
+Checked: strict compile with host clang and with the firmware's `xtensa-esp32s3-elf-gcc` (the first firmware build failed on GCC's `maybe-uninitialized` for the sprout's limb structs, which clang doesn't flag; fixed, and `tools/preview.sh` now runs both compilers); ASan/UBSan over all 16 animations; GIFs of every animation reviewed; all 70 simulator tests pass with Tamy installed; headless 466 × 466 screenshots of every face. Not yet checked: frame time on the S3 (< 10 ms).
 
 ## 7. Milestones
 
 | # | Goal | Done when |
 |---|---|---|
 | M0 | Stock gadget | Web Flasher install, SDK token, paired in the Muse app; push-to-talk gives captions |
-| M1 | Source build | `tools/muse/board.sh build s3` on IDF v6.0.3 matches M0 behaviour |
-| M2 | Activity probe | Serial log of every `/chat/subscribe` event while Muse runs a background task started from the phone. Decides whether R4 needs only a UI patch or also `tamy.notify` |
-| M3 | Own character | Tamygotchi `muse_pixel.c` in the simulator, then on device, every state animated |
+| M1 | Source build | `tools/muse/board.sh build s3` on IDF v6.0.3 matches M0 behaviour. **Builds** (with Tamy and the overlay: 2.36 MB, 44% of the 4 MB app partition free); flashing and behaviour need the board |
+| M2 | Activity probe | Serial log of every `/chat/subscribe` event while Muse runs a background task started from the phone. Decides whether R4 needs only a UI patch or also `tamy.notify`. **Probe ready:** `TAMY_PROBE=1 tools/build.sh flash`, then `TAMY_PROBE=1 tools/build.sh monitor` |
+| M3 | Own character | Tamygotchi `muse_pixel.c` in the simulator, then on device, every state animated. **On host: done** (GIFs reviewed, simulator as the 1.75C); on device pending |
 | M4 | Activity UI | Working mood plus activity list from M2's events |
 | M5 | Pet layer | Mood and needs, persisted; reactions to touch and motion gestures |
 | M6 | Power | Battery runtime measured (SDK has a power-test profile `sdkconfig.muse-waveshare-s3-175c-power-test`) |
