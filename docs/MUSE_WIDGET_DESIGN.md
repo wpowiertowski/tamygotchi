@@ -2,7 +2,7 @@
 
 A Tamagotchi-style Muse companion on the Waveshare ESP32-S3-Touch-AMOLED-1.75C, built on Meta's official **Muse Gadget SDK**.
 
-Status (2026-11-28): the SDK is a pinned submodule, the firmware with Tamy and the overlay builds for the 1.75C on ESP-IDF v6.0.3, and Tamy runs in the SDK's simulator as the 1.75C. Nothing has been flashed yet: no board was attached. Status tags are the same as in `KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or third-party, [A] assumption.
+Status (2026-11-28): the SDK is a pinned submodule, the firmware with Tamy and the overlay builds for the 1.75C on ESP-IDF v6.0.3, and Tamy runs in the SDK's simulator as the 1.75C. On the board: flashed, paired with the Muse iPhone app, push-to-talk works (M1), and the M2 probe showed background activity reaches the gadget (§3.1). The board shipped with Waveshare's factory demo (ESP-Brookesia, IDF v5.5.5); a full flash backup was taken before the first flash and is kept outside the repo. Status tags are the same as in `KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or third-party, [A] assumption.
 
 Researched: 2026-11-29, against `facebookincubator/muse-gadget-sdk` commit `440e06f` (2026-11-27), `esp32/version.txt` 1.0.0.
 
@@ -62,7 +62,29 @@ From `components/muse/muse_chat_session.cpp` and `esp32/AGENTS.md` [V]:
 | R1 | ✅ Top button (PWR, via GPIO 3) held = voice note; release sends | None |
 | R2 | ✅ `muse_pixel.c`: a procedural **64 × 64 pixel-art** renderer with an animation per state (boot, idle, listening, thinking, speaking, error, off, happy when petted). A custom renderer at `components/muse/avatar/muse_pixel.c` replaces the default | The character: the default "Jollybot" is Meta's and **not** covered by Apache-2.0, so Tamygotchi needs its own |
 | R3 | ✅ Reply deltas stream as captions; swipe right to reread the latest reply | Layout is the SDK's |
-| R4 | ⚠️ Partial. For its own voice notes, the gadget tracks `agent.status` / `task.status`; after 20 s it shows "Muse is working on it…", releases the turn, and later plays the late reply as its own turn, waking the screen. Status events for **other** requests are dropped (`"another request's status"` in `on_event`) | Surface all status events as a "working" mood and an activity list. Unverified: whether background work started elsewhere (Muse app, schedules) emits events on the gadget's subscription |
+| R4 | ⚠️ Partial. For its own voice notes, the gadget tracks `agent.status` / `task.status`; after 20 s it shows "Muse is working on it…", releases the turn, and later plays the late reply as its own turn, waking the screen. With no turn of its own running, `on_event()` hands everything to `pending_event()`, which ignores it unless a late reply is pending | Surface all status events as a "working" mood and an activity list. **M2: the events do arrive** for work started in the phone app (§3.1), but only while the chat connection is open, and the SDK closes it after 10 idle minutes. So: a UI change plus keeping the subscription open |
+
+### 3.1 M2 findings: what the subscription carries (2026-11-28) [V]
+
+Probe build on the 1.75C (`TAMY_PROBE=1`), a research request started from the Muse iPhone app with the gadget idle. 88 events in about 5.5 minutes, all on the gadget's own `/chat/subscribe`:
+
+| Event | Count | What it carries |
+|---|---|---|
+| `agent.status` | 38 | `activity_code`: `online`, `working`, `responding`, `waiting_for_subagents`. `activity_text`: a short human label that changes every few seconds ("Researching comparison", "Checking retailers", "Building artifact"); `"online"` / `"is working"` / `"is responding"` for the generic codes. `activity_emoji`, `count` (sub-agents waited on), `message_id` of the request, `agent_id`, `session_id` |
+| `task.status` | 33 | Per `task_id` (the root agent and each sub-agent), with `root_agent_id`. `status`: `pending_init` → `running` → `completed` → `not_found`; `active_subagent_count` on the root. Often sent two or three times in a burst: coalesce |
+| `delta.message_start` / `delta.message_done` | 2 each | The reply streaming to the phone also streams here (`delta.text_append` counted: 8 and 1). No `message.assistant` row arrived during the capture |
+| `chat.seen` | 7 | Read receipts from the phone |
+| `node.disconnected` | 3 | Another node of the account dropping (not this gadget, which stayed up) |
+| `reactions.updated`, `model_lock.updated`, `approvals.snapshot` | 1 each | Not in the SDK's documented list |
+
+- **On subscribe** the VM sends a snapshot: `model_lock.updated`, `agent.status` (`online`), `task.status` (last root status, here `interrupted`), `approvals.snapshot`. Enough to set Tamy's mood at boot.
+- **No parent message** on status events (`reply_to_message_id` / `parent_message_id` absent), so the SDK's "another request's status" check doesn't apply; they're ignored because the gadget is idle.
+- **One request, two phases:** the root agent went `working` → `waiting_for_subagents` → `online`, then picked up the sub-agent's result as a new `message_id` and worked again (`Recording notes` … `Building artifact`).
+- **Privacy:** `activity_text` names what the user asked about. That is the point of R4, but it is shown on a desk device; keep a setting to hide the text and show only the mood.
+
+- **The subscription doesn't stay open.** `muse_chat_session.cpp` closes the chat connection after 10 minutes without a turn of the gadget's own (`IDLE_CLOSE_US`, logged `disconnect: idle`), whatever Muse is doing, and doesn't reconnect until the next push-to-talk. In the capture it connected at boot and closed at 605 s, three seconds after the last status; the follow-up work and its completion never reached the gadget. The control WebSocket (Link) stays up, but carries no chat events. Also seen later in the capture: `tasks.updated` (no `seq`) and `feed.updated`.
+
+Consequence for the plan: R4 needs no `tamy.notify`, but it does need the subscription kept open, so M4 patches the idle close too. Options, cheapest on battery first: stay connected while the last `agent.status` is busy (but work started while disconnected is still missed); stay connected while on USB power; always stay connected (cost measured in M6). M4 maps `agent.status` to Tamy's working mood and `activity_text` to the activity line, with `task.status` (sub-agent count, completion) for the activity list.
 
 ---
 
@@ -153,9 +175,9 @@ Checked: strict compile with host clang and with the firmware's `xtensa-esp32s3-
 
 | # | Goal | Done when |
 |---|---|---|
-| M0 | Stock gadget | Web Flasher install, SDK token, paired in the Muse app; push-to-talk gives captions |
-| M1 | Source build | `tools/muse/board.sh build s3` on IDF v6.0.3 matches M0 behaviour. **Builds** (with Tamy and the overlay: 2.36 MB, 44% of the 4 MB app partition free); flashing and behaviour need the board |
-| M2 | Activity probe | Serial log of every `/chat/subscribe` event while Muse runs a background task started from the phone. Decides whether R4 needs only a UI patch or also `tamy.notify`. **Probe ready:** `TAMY_PROBE=1 tools/build.sh flash`, then `TAMY_PROBE=1 tools/build.sh monitor` |
+| M0 | Stock gadget | Web Flasher install, SDK token, paired in the Muse app; push-to-talk gives captions. **Skipped:** went straight to M1 |
+| M1 | Source build | `tools/muse/board.sh build s3` on IDF v6.0.3 matches M0 behaviour. **Builds** (with Tamy and the overlay: 2.36 MB, 44% of the 4 MB app partition free); **Done on the board** (2026-11-28): flashed, token over serial, paired from the iPhone app, push-to-talk gives captions |
+| M2 | Activity probe | Serial log of every `/chat/subscribe` event while Muse runs a background task started from the phone. Decides whether R4 needs only a UI patch or also `tamy.notify`. **Done:** the events arrive, so no `tamy.notify`; the SDK's 10-minute idle close must be patched (§3.1) |
 | M3 | Own character | Tamygotchi `muse_pixel.c` in the simulator, then on device, every state animated. **On host: done** (GIFs reviewed, simulator as the 1.75C); on device pending |
 | M4 | Activity UI | Working mood plus activity list from M2's events |
 | M5 | Pet layer | Mood and needs, persisted; reactions to touch and motion gestures |
