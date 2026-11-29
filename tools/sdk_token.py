@@ -3,8 +3,9 @@
 
     tools/sdk_token.py PORT
 
-The token comes from $MUSE_SDK_TOKEN, else a hidden prompt; never from the
-command line, so it stays out of shell history. Same handshake as the SDK's
+The token comes from $MUSE_SDK_TOKEN, else stdin when piped
+(pbpaste | tools/build.sh token), else a prompt that masks it with *; never
+from the command line, so it stays out of shell history. Same handshake as the SDK's
 web flasher (web-flasher/sdk-token.js): send "\\n>sdk_token=<token>\\n" at
 115200 baud every 3 s until the gadget answers "@sdk_token ok" (it stores the
 token in NVS and restarts) or "@sdk_token error ...", for at most 25 s.
@@ -20,12 +21,28 @@ TOKEN_RE = re.compile(r"^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 ANSWER_RE = re.compile(rb"@sdk_token (ok|error \S+)")
 
 
+def read_token():
+    """$MUSE_SDK_TOKEN, else piped stdin (pbpaste | ...), else a masked prompt."""
+    token = os.environ.get("MUSE_SDK_TOKEN")
+    if not token and not sys.stdin.isatty():
+        token = sys.stdin.readline()
+    if not token:
+        prompt = "SDK token (mgst_..., paste and press Enter): "
+        try:
+            token = getpass.getpass(prompt, echo_char="*")   # Python 3.14+: shows the paste landed
+        except TypeError:
+            token = getpass.getpass(prompt)                   # older: input stays hidden
+    return token.strip()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__.strip())
     port = sys.argv[1]
-    token = os.environ.get("MUSE_SDK_TOKEN") or getpass.getpass("SDK token (mgst_...): ")
-    token = token.strip()
+    try:
+        token = read_token()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nno token sent")
     if not TOKEN_RE.match(token):
         sys.exit("that doesn't look like an SDK token (gadgets.muse.ai/settings/sdk-tokens)")
 
@@ -34,7 +51,10 @@ def main():
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = port, 115200, 0.2
     s.dtr = s.rts = False   # no reset: talk to the running firmware
-    s.open()
+    try:
+        s.open()
+    except serial.SerialException as e:
+        sys.exit(f"can't open {port}: {e} (is a monitor still running on it?)")
     time.sleep(1)           # a gadget restarted by the port opening boots first
     deadline = time.monotonic() + 25
     buf = b""

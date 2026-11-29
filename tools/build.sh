@@ -23,6 +23,14 @@ set -euo pipefail
 . "$(dirname "$0")/env.sh"
 need_sdk
 
+# A token on the command line lands in shell history: refuse it (never echo it).
+for a in "$@"; do
+    case $a in
+        mgst_*) die "don't pass the SDK token as an argument (it's now in your shell history: remove it there).
+Run 'tools/build.sh token' and paste it at the prompt, or: pbpaste | tools/build.sh token" ;;
+    esac
+done
+
 stock=
 if [ "${1:-}" = stock ]; then
     stock=1
