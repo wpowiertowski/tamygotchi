@@ -35,8 +35,13 @@ use_idf() {
 # Applies tamy/patches/*.patch to the SDK, each once. A patch that neither
 # applies nor is already in place means upstream moved: rebase the patch.
 apply_patches() {
-    local p
-    for p in "$here"/tamy/patches/*.patch; do
+    local p patches=("$here"/tamy/patches/*.patch)
+    [ -e "${patches[0]}" ] || return 0
+    # The whole stack in place: the last patch comes out cleanly. (Checking
+    # each one alone fails when a later patch edits next to an earlier one's
+    # lines: the earlier one no longer reverses on its own.)
+    git -C "$sdk" apply --reverse --check "${patches[${#patches[@]}-1]}" 2>/dev/null && return 0
+    for p in "${patches[@]}"; do
         [ -e "$p" ] || continue
         if git -C "$sdk" apply --check "$p" 2>/dev/null; then
             git -C "$sdk" apply "$p"

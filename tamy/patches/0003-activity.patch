@@ -1,0 +1,632 @@
+diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
+index 3be9c1d..7e602f8 100644
+--- a/esp32/components/muse/CMakeLists.txt
++++ b/esp32/components/muse/CMakeLists.txt
+@@ -37,6 +37,7 @@ if(CONFIG_MUSE_ENABLED)
+         "muse_status_conn.c"
+         "muse_mic_ring.c"
+         "muse_turn_dot.c"
++        "tamy_activity.c"       # Tamygotchi: Muse's background activity (CONFIG_TAMY_ACTIVITY)
+         "muse_clock.c"
+         "muse_audio.c"
+         "muse_spk_dsp.c"        # the speech chain (muse_board_t.speaker_speech_chain)
+diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
+index e8b2503..1af2702 100644
+--- a/esp32/components/muse/Kconfig
++++ b/esp32/components/muse/Kconfig
+@@ -721,6 +721,19 @@ menu "Muse"
+             For finding out which events reach the gadget for work it didn't
+             start (Tamygotchi milestone M2). Build with TAMY_PROBE=1.
+ 
++    config TAMY_ACTIVITY
++        bool "Tamygotchi: show Muse's background activity"
++        default n
++        help
++            Shows Muse working on requests this gadget didn't start (the Muse
++            app, schedules): with nothing going on here, the avatar takes its
++            working pose and the state line says what Muse is doing; a happy
++            bounce when it's done, if the screen is on. The chat subscription
++            stays open on USB power, and on battery while Muse is busy,
++            instead of closing after 10 idle minutes. Settings > Display >
++            "Show Muse's activity" turns the words off, keeping the pose.
++            Tamygotchi milestone M4.
++
+     config MUSE_RESEND_NOTES
+         bool "Keep sending a voice note until Muse has it"
+         depends on MUSE_HATCH
+diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index 951575f..01a45d8 100644
+--- a/esp32/components/muse/muse_chat_session.cpp
++++ b/esp32/components/muse/muse_chat_session.cpp
+@@ -87,6 +87,9 @@ extern "C" {
+ #if CONFIG_MUSE_REALTIME_VOICE
+ #include "muse_voice_call_priv.h"
+ #endif
++#if CONFIG_TAMY_ACTIVITY
++#include "tamy_activity.h"
++#endif
+ #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER || CONFIG_MUSE_LATEST_REPLY
+ #include "muse_review.h"
+ #endif
+@@ -860,6 +863,9 @@ static bool send_body(int64_t id, const uint8_t *data, size_t len, bool end_body
+ 
+ static void disconnect(const char *why)
+ {
++#if CONFIG_TAMY_ACTIVITY
++    tamy_activity_reset();   /* unsubscribed: Muse's state is unknown until the next snapshot */
++#endif
+     muse_options_disconnected();
+     s_option_sending = false;
+     if (!kNoNet && s_conn.tls) {
+@@ -2146,6 +2152,16 @@ static void on_event(cJSON *line)
+     cJSON *payload = cJSON_GetObjectItem(line, "payload");
+ #if CONFIG_TAMY_EVENT_PROBE
+     tamy_probe(event, line, payload);
++#endif
++#if CONFIG_TAMY_ACTIVITY
++    if (!strcmp(event, "agent.status")) {
++        /* Every request's, this gadget's own included: the UI shows Muse
++         * working only when nothing is going on here. */
++        tamy_activity_status(cJSON_GetStringValue(cJSON_GetObjectItem(payload, "agent_id")),
++                             cJSON_GetStringValue(cJSON_GetObjectItem(payload, "activity_code")),
++                             cJSON_GetStringValue(cJSON_GetObjectItem(payload, "activity_text")),
++                             s_turn.phase != P_IDLE || s_pending.active, now_us());
++    }
+ #endif
+     if (!strcmp(event, "widget.state_updated")) {
+         muse_options_receive(payload);
+@@ -2721,6 +2737,21 @@ static bool poll_socket(void)
+ 
+ /* ---- Task ---- */
+ 
++/*
++ * Tamygotchi (CONFIG_TAMY_ACTIVITY): Muse's activity only reaches the gadget
++ * while it's subscribed. On USB power stay subscribed; on battery only while
++ * Muse is busy (work that starts while closed is missed: the cost of the
++ * battery). Without it, the idle close stands.
++ */
++static bool tamy_keep_subscribed(void)
++{
++#if CONFIG_TAMY_ACTIVITY
++    return tamy_activity_on_usb() || tamy_activity_busy();
++#else
++    return false;
++#endif
++}
++
+ static void drop_connection(const char *why)
+ {
+     bool in_turn = s_turn.phase != P_IDLE;
+@@ -2896,7 +2927,15 @@ static void hatch_task(void *arg)
+         }
+ #endif
+         pending_expire(now_us());   /* connected or not */
++#if CONFIG_TAMY_ACTIVITY
++        tamy_activity_expire(now_us());
++#endif
+         if (!s_connected) {
++#if CONFIG_TAMY_ACTIVITY
++            if (s_auto_next_us == INT64_MAX && tamy_keep_subscribed()) {
++                s_auto_next_us = 0;   /* closed idle on battery, USB since: subscribe again */
++            }
++#endif
+             if (!muse_wifi_connected()) {
+                 s_auto_next_us = 0;
+                 s_auto_backoff_us = AUTO_RETRY_MIN_US;
+@@ -2952,7 +2991,8 @@ static void hatch_task(void *arg)
+         int64_t t = now_us();
+         if (t - s_conn.last_rx_us > DEAD_US) {
+             drop_connection("server went quiet");
+-        } else if (s_turn.phase == P_IDLE && !call_busy() && !s_pending.active && !muse_options_waiting() && t - s_conn.last_use_us > IDLE_CLOSE_US) {
++        } else if (s_turn.phase == P_IDLE && !call_busy() && !s_pending.active && !muse_options_waiting() && t - s_conn.last_use_us > IDLE_CLOSE_US
++                   && !tamy_keep_subscribed()) {
+             disconnect("idle");
+             muse_hatch_report(MUSE_HATCH_UNTESTED, "");
+             s_auto_next_us = INT64_MAX;   /* the next turn connects */
+diff --git a/esp32/components/muse/muse_settings.c b/esp32/components/muse/muse_settings.c
+index 002500f..d20d272 100644
+--- a/esp32/components/muse/muse_settings.c
++++ b/esp32/components/muse/muse_settings.c
+@@ -720,3 +720,26 @@ void muse_settings_set_photo_notes(bool on)
+     save_u8("photo_notes", on);
+ }
+ #endif
++
++#if CONFIG_TAMY_ACTIVITY
++/* Tamygotchi: Show Muse's activity (the words; the working pose stays).
++ * Default on; read from NVS on first use. */
++static atomic_bool s_activity_text, s_activity_text_loaded;
++
++bool muse_settings_activity_text(void)
++{
++    if (!atomic_load(&s_activity_text_loaded)) {
++        uint8_t b = 1;
++        atomic_store(&s_activity_text, nvs_get_u8(s_nvs, "tamy_act_text", &b) != ESP_OK || b);
++        atomic_store(&s_activity_text_loaded, true);
++    }
++    return atomic_load(&s_activity_text);
++}
++
++void muse_settings_set_activity_text(bool on)
++{
++    atomic_store(&s_activity_text, on);
++    atomic_store(&s_activity_text_loaded, true);
++    save_u8("tamy_act_text", on);
++}
++#endif
+diff --git a/esp32/components/muse/muse_settings.h b/esp32/components/muse/muse_settings.h
+index c54e0bc..274d9c6 100644
+--- a/esp32/components/muse/muse_settings.h
++++ b/esp32/components/muse/muse_settings.h
+@@ -141,6 +141,11 @@ void muse_settings_set_apps_on(bool on);
+ bool muse_settings_photo_notes(void);
+ void muse_settings_set_photo_notes(bool on);
+ #endif
++#if CONFIG_TAMY_ACTIVITY
++/* Tamygotchi: Muse's activity in words on the face (tamy_activity.h); default on. */
++bool muse_settings_activity_text(void);
++void muse_settings_set_activity_text(bool on);
++#endif
+ 
+ void muse_settings_wifi(char ssid[MUSE_SSID_MAX + 1], char pass[MUSE_PASS_MAX + 1]);
+ void muse_settings_hatch_host(char out[MUSE_HOST_MAX + 1]);
+diff --git a/esp32/components/muse/muse_settings_ui.c b/esp32/components/muse/muse_settings_ui.c
+index 0b4bcfe..02702ef 100644
+--- a/esp32/components/muse/muse_settings_ui.c
++++ b/esp32/components/muse/muse_settings_ui.c
+@@ -2045,6 +2045,13 @@ static void on_face_quiet_sw(lv_event_t *e)
+ }
+ #endif
+ 
++#if CONFIG_TAMY_ACTIVITY
++static void on_activity_text_sw(lv_event_t *e)
++{
++    muse_settings_set_activity_text(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
++}
++#endif
++
+ static void build_sleep_page(lv_obj_t *tile)
+ {
+     lv_obj_t *list;
+@@ -2081,6 +2088,11 @@ static void build_sleep_page(lv_obj_t *tile)
+                "Face-down quiet silences playback until you turn it back. "
+                "Motion controls use extra battery and cannot wake a powered-off device.");
+ #endif
++#if CONFIG_TAMY_ACTIVITY
++    switch_row(list, "Show Muse's activity", muse_settings_activity_text(), on_activity_text_sw);
++    note(list, "While Muse works on something you asked for elsewhere, the face says what it's doing. "
++               "Off: it only shows that Muse is working.");
++#endif
+ }
+ 
+ static const char *sleep_name(int secs)
+diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
+index 30f81b7..b8cff67 100644
+--- a/esp32/components/muse/muse_ui.c
++++ b/esp32/components/muse/muse_ui.c
+@@ -111,6 +111,9 @@ extern uint16_t muse_pixel_cell_rgb565(int x, int y) __attribute__((weak));
+ #if CONFIG_MUSE_WATCHER_CAMERA
+ #include "boards/watcher_camera.h"
+ #endif
++#if CONFIG_TAMY_ACTIVITY
++#include "tamy_activity.h"
++#endif
+ 
+ static const char *TAG = "muse_ui";
+ 
+@@ -2025,6 +2028,16 @@ static void build_screen(void)
+     lv_obj_set_style_text_letter_space(s_state_lbl, s_small ? 1 : 0, 0);
+     lv_obj_align(s_state_lbl, LV_ALIGN_TOP_MID, 0, muse_board->rim_controls ? 64 : s_small ? 22 : 40 + s_dy);
+     lv_obj_set_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN, s_small && !s_tall && s_h < 200);
++#if CONFIG_TAMY_ACTIVITY
++    if (!muse_board->rim_controls && !s_small) {
++        /* Tamygotchi: Muse's activity can be long. One line, dots past the
++         * width a round panel has this near its top (the rim layout below
++         * does the same at 280). */
++        lv_obj_set_size(s_state_lbl, s_w * 11 / 20, lv_font_get_line_height(&lv_font_montserrat_20));
++        lv_label_set_long_mode(s_state_lbl, LV_LABEL_LONG_MODE_DOTS);
++        lv_obj_set_style_text_align(s_state_lbl, LV_TEXT_ALIGN_CENTER, 0);
++    }
++#endif
+ 
+     /* This gadget's own name, dim under the state while it's unpaired: with
+      * more than one on the bench, the screen says which one to pick in the
+@@ -3328,12 +3341,74 @@ static void set_full_reply(bool on)
+ }
+ #endif
+ 
++#if CONFIG_TAMY_ACTIVITY
++/*
++ * Tamygotchi (tamy_activity.h): Muse busy on work this gadget didn't start,
++ * and nothing going on here. The face shows it as a call's WORKING view does:
++ * THINKING with the working pose, the state line saying what Muse is doing.
++ */
++static tamy_activity_t s_tamy;
++static bool s_tamy_working;          /* this frame shows Muse's background work */
++static char s_tamy_shown[TAMY_ACTIVITY_LABEL_MAX];   /* the state line's copy of the label */
++
++static void tamy_view(muse_mode_t *mode, float *mode_t)
++{
++    tamy_activity_get(&s_tamy);   /* false: mid-write, keep the last copy */
++    s_tamy_working = *mode == MUSE_MODE_IDLE && s_tamy.busy;
++    if (s_tamy_working) {
++        *mode = MUSE_MODE_THINKING;
++        *mode_t = (float)(esp_timer_get_time() - s_tamy.since_us) / 1e6f;
++    }
++}
++
++/* Done: a happy bounce, only with the screen on (it pokes, which would wake
++ * it) and only for a finish just now, not one from while it slept. */
++static void tamy_celebrate(muse_mode_t real_mode)
++{
++    static uint32_t seen;
++    static bool primed;
++    if (!primed) {
++        seen = s_tamy.done;
++        primed = true;
++    }
++    if (s_tamy.done == seen) {
++        return;
++    }
++    seen = s_tamy.done;
++    if (real_mode == MUSE_MODE_IDLE && esp_timer_get_time() - s_tamy.done_us < 5000000) {
++        muse_state_make_happy();
++    }
++}
++
++/* The state line's words while showing Muse's work: its label, or "Working". */
++static const char *tamy_status_name(void)
++{
++    if (!s_tamy.label[0] || !muse_settings_activity_text()) {
++        return "Working";
++    }
++    if (strcmp(s_tamy_shown, s_tamy.label)) {
++        strcpy(s_tamy_shown, s_tamy.label);
++        s_shown_name = NULL;   /* same buffer, new words: set the label again */
++    }
++    return s_tamy_shown;
++}
++#endif
++
+ static void update_status(muse_mode_t mode, float now)
+ {
+     uint32_t accent = muse_pixel_accent(mode);
+     const char *name = mode == MUSE_MODE_IDLE ? s_idle_name : MODE_NAMES[mode];
+-    if (mode == MUSE_MODE_THINKING && muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING) {
++    bool working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING;
++#if CONFIG_TAMY_ACTIVITY
++    working = working || s_tamy_working;
++#endif
++    if (mode == MUSE_MODE_THINKING && working) {
+         name = "Working";   /* sentence case, as MODE_NAMES */
++#if CONFIG_TAMY_ACTIVITY
++        if (s_tamy_working) {
++            name = tamy_status_name();
++        }
++#endif
+         uint32_t working = muse_pixel_working_accent();
+         if (working) accent = working;   /* the ring and label match the working avatar */
+     }
+@@ -3767,12 +3842,20 @@ static void frame_tick_body(void)
+ #endif
+         s_last_mode = mode;
+     }
++#if CONFIG_TAMY_ACTIVITY
++    /* After s_last_mode: mode_watch compares it with the real mode. */
++    muse_mode_t real_mode = mode;
++    tamy_view(&mode, &mode_t);
++#endif
+     passcode_rules_tick();
+     update_card_wake();
+     if (update_sleep()) {
+         atomic_store(&s_ask_shown, false);   /* dark: the update card isn't on show, and its presses don't count */
+         return;
+     }
++#if CONFIG_TAMY_ACTIVITY
++    tamy_celebrate(real_mode);
++#endif
+ #if CONFIG_MUSE_REPLY_NOTIFY
+     {
+         float flash = muse_state_flash_level();
+@@ -3843,6 +3926,11 @@ static void frame_tick_body(void)
+         .happy = muse_state_happiness(),
+         .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
+     };
++#if CONFIG_TAMY_ACTIVITY
++    if (s_tamy_working) {
++        pose.working = 1.0f;
++    }
++#endif
+     bool render_builtin = true;
+ #if CONFIG_MUSE_AVATAR_SYNC
+ #if CONFIG_MUSE_AVATAR_ANIMATIONS
+diff --git a/esp32/components/muse/tamy_activity.c b/esp32/components/muse/tamy_activity.c
+new file mode 100644
+index 0000000..d952de8
+--- /dev/null
++++ b/esp32/components/muse/tamy_activity.c
+@@ -0,0 +1,220 @@
++// Copyright (c) Tamygotchi contributors.
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "tamy_activity.h"
++
++#include <stdatomic.h>
++#include <string.h>
++
++/*
++ * agent.status as the subscription carries it (Tamygotchi M2 probe):
++ * activity_code "online" / "idle" when done, else "working", "responding",
++ * "waiting_for_subagents"...; activity_text a short label ("Checking
++ * retailers") or a generic one ("is working", "online"). A request's root
++ * agent reports; several can be busy at once (threads), so each is tracked.
++ */
++
++#define AGENTS 4
++#define AGENT_ID_MAX 40
++#define STALE_US (15 * 60 * 1000000LL)
++
++typedef struct {
++    char id[AGENT_ID_MAX];   /* "" : free */
++    int64_t at_us;           /* its last status */
++} agent_t;
++
++/* Session task only. */
++static agent_t s_agents[AGENTS];
++
++/* Published for any reader: a sequence count, odd while the session task
++ * writes. Readers retry a few times, then keep what they had. */
++static atomic_uint s_seq;
++static tamy_activity_t s_pub;
++
++static void copy_label(char *dst, const char *src)
++{
++    size_t n = strlen(src);
++    if (n >= TAMY_ACTIVITY_LABEL_MAX) {
++        n = TAMY_ACTIVITY_LABEL_MAX - 1;
++        while (n > 0 && ((unsigned char)src[n] & 0xc0) == 0x80) {
++            n--;   /* don't split a UTF-8 character */
++        }
++    }
++    memcpy(dst, src, n);
++    dst[n] = '\0';
++}
++
++#ifdef ESP_PLATFORM
++#include "esp_log.h"
++#endif
++
++static void publish(const tamy_activity_t *v)
++{
++#ifdef ESP_PLATFORM
++    /* Changes only: busy, a new label, done. */
++    if (v->done != s_pub.done) {
++        ESP_LOGI("tamy.activity", "done");
++    } else if (v->busy && (!s_pub.busy || strcmp(v->label, s_pub.label))) {
++        ESP_LOGI("tamy.activity", "busy: %s", v->label[0] ? v->label : "(no label)");
++    } else if (!v->busy && s_pub.busy) {
++        ESP_LOGI("tamy.activity", "idle (not done: own request, gone quiet or unsubscribed)");
++    }
++#endif
++    atomic_fetch_add_explicit(&s_seq, 1, memory_order_relaxed);   /* odd: writing */
++    atomic_thread_fence(memory_order_release);
++    s_pub = *v;
++    atomic_fetch_add_explicit(&s_seq, 1, memory_order_release);   /* even: done */
++}
++
++static bool any_busy(void)
++{
++    for (int i = 0; i < AGENTS; i++) {
++        if (s_agents[i].id[0]) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static agent_t *find(const char *id)
++{
++    for (int i = 0; i < AGENTS; i++) {
++        if (s_agents[i].id[0] && !strcmp(s_agents[i].id, id)) {
++            return &s_agents[i];
++        }
++    }
++    return NULL;
++}
++
++static agent_t *take_slot(void)
++{
++    agent_t *oldest = &s_agents[0];
++    for (int i = 0; i < AGENTS; i++) {
++        if (!s_agents[i].id[0]) {
++            return &s_agents[i];
++        }
++        if (s_agents[i].at_us < oldest->at_us) {
++            oldest = &s_agents[i];
++        }
++    }
++    return oldest;
++}
++
++/* The state after the agents changed; busy -> idle counts as done unless `quiet`. */
++static void settle(bool quiet, int64_t now_us)
++{
++    tamy_activity_t v = s_pub;   /* only this task writes it */
++    bool busy = any_busy();
++    if (busy && !v.busy) {
++        v.since_us = now_us;
++    }
++    if (!busy) {
++        v.label[0] = '\0';
++        if (v.busy && !quiet) {
++            v.done++;
++            v.done_us = now_us;
++        }
++    }
++    v.busy = busy;
++    publish(&v);
++}
++
++void tamy_activity_status(const char *agent_id, const char *code, const char *text, bool own, int64_t now_us)
++{
++    if (!code) {
++        return;
++    }
++    const char *id = agent_id ? agent_id : "";
++    bool busy = code[0] && strcmp(code, "online") && strcmp(code, "idle");   /* as the session reads it */
++    agent_t *a = find(id);
++    if (!busy) {
++        if (!a) {
++            return;   /* idle and never seen busy: nothing changes */
++        }
++        a->id[0] = '\0';
++        settle(own, now_us);
++        return;
++    }
++    if (!a) {
++        a = take_slot();
++        strncpy(a->id, id, AGENT_ID_MAX - 1);
++        a->id[AGENT_ID_MAX - 1] = '\0';
++    }
++    a->at_us = now_us;
++    /* A specific label replaces the last; a generic one ("is working",
++     * "is responding") keeps it, so the line doesn't flicker. */
++    if (text && text[0] && strncmp(text, "is ", 3) && strcmp(text, code)) {
++        tamy_activity_t v = s_pub;
++        copy_label(v.label, text);
++        if (!v.busy) {
++            v.busy = true;
++            v.since_us = now_us;
++        }
++        publish(&v);
++    } else if (!s_pub.busy) {
++        settle(own, now_us);
++    }
++}
++
++void tamy_activity_expire(int64_t now_us)
++{
++    bool changed = false;
++    for (int i = 0; i < AGENTS; i++) {
++        if (s_agents[i].id[0] && now_us - s_agents[i].at_us > STALE_US) {
++            s_agents[i].id[0] = '\0';
++            changed = true;
++        }
++    }
++    if (changed) {
++        settle(true, now_us);   /* gone quiet isn't done */
++    }
++}
++
++void tamy_activity_reset(void)
++{
++    memset(s_agents, 0, sizeof(s_agents));
++    if (s_pub.busy) {
++        settle(true, 0);
++    }
++}
++
++bool tamy_activity_busy(void)
++{
++    return s_pub.busy;
++}
++
++#ifdef ESP_PLATFORM
++#include "muse_state.h"
++
++bool tamy_activity_on_usb(void)
++{
++    return !muse_state_on_battery_real();
++}
++#endif
++
++bool tamy_activity_get(tamy_activity_t *out)
++{
++    for (int tries = 0; tries < 4; tries++) {
++        unsigned seq = atomic_load_explicit(&s_seq, memory_order_acquire);
++        if (seq & 1) {
++            continue;
++        }
++        tamy_activity_t v = s_pub;
++        atomic_thread_fence(memory_order_acquire);
++        if (atomic_load_explicit(&s_seq, memory_order_relaxed) == seq) {
++            *out = v;
++            return true;
++        }
++    }
++    return false;
++}
+diff --git a/esp32/components/muse/tamy_activity.h b/esp32/components/muse/tamy_activity.h
+new file mode 100644
+index 0000000..a7a5431
+--- /dev/null
++++ b/esp32/components/muse/tamy_activity.h
+@@ -0,0 +1,58 @@
++// Copyright (c) Tamygotchi contributors.
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#pragma once
++
++/*
++ * Tamygotchi (CONFIG_TAMY_ACTIVITY): what Muse is doing, from the chat
++ * subscription's agent.status events, including work this gadget didn't start
++ * (the Muse app, schedules). The session task writes; the UI task reads.
++ */
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define TAMY_ACTIVITY_LABEL_MAX 48
++
++typedef struct {
++    bool busy;               /* some agent of Muse's is working */
++    int64_t since_us;        /* esp_timer time it became busy */
++    char label[TAMY_ACTIVITY_LABEL_MAX];   /* Muse's own words for it ("Checking retailers"); "" for none */
++    uint32_t done;           /* counts busy -> idle, except at the end of this gadget's own requests */
++    int64_t done_us;         /* esp_timer time of the last one */
++} tamy_activity_t;
++
++/* Session task: an agent.status event. `own`: this gadget has a turn running
++ * or a request pending, whose end the session shows itself. */
++void tamy_activity_status(const char *agent_id, const char *code, const char *text, bool own, int64_t now_us);
++/* Session task: forget agents that have said nothing for 15 minutes while busy. */
++void tamy_activity_expire(int64_t now_us);
++/* Session task: the subscription is gone, so nothing is known (no "done"). */
++void tamy_activity_reset(void);
++/* Session task: Muse is busy, as far as the subscription said. */
++bool tamy_activity_busy(void);
++/* Powered from USB (or no battery): muse_state's view, callable from C++
++ * (muse_state.h has no extern "C" of its own). */
++bool tamy_activity_on_usb(void);
++
++/* Any task: copies the latest state. False while a write is in progress
++ * (rare, short): keep the previous copy. */
++bool tamy_activity_get(tamy_activity_t *out);
++
++#ifdef __cplusplus
++}
++#endif

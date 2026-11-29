@@ -1,0 +1,152 @@
+diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
+index 1af2702..0ab8d45 100644
+--- a/esp32/components/muse/Kconfig
++++ b/esp32/components/muse/Kconfig
+@@ -734,6 +734,19 @@ menu "Muse"
+             "Show Muse's activity" turns the words off, keeping the pose.
+             Tamygotchi milestone M4.
+ 
++    config TAMY_MUSE_MESSAGES
++        bool "Tamygotchi: show messages Muse starts on its own"
++        default n
++        help
++            Plays messages Muse sends without being asked (a scheduled brief,
++            a reminder) as a reply of their own, as a late reply to a voice
++            note plays: captions, and with MUSE_REPLY_NOTIFY the wake and
++            ping. Told apart from replies to requests made elsewhere (the
++            Muse app), which stay off the gadget, by naming no originating
++            device (chat_context.device_id). Only while the gadget has no
++            request of its own going on. Best with TAMY_ACTIVITY, which keeps
++            the subscription open.
++
+     config MUSE_RESEND_NOTES
+         bool "Keep sending a voice note until Muse has it"
+         depends on MUSE_HATCH
+diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index 8f95f92..fefdc9c 100644
+--- a/esp32/components/muse/muse_chat_session.cpp
++++ b/esp32/components/muse/muse_chat_session.cpp
+@@ -861,10 +861,17 @@ static bool send_body(int64_t id, const uint8_t *data, size_t len, bool end_body
+ 
+ /* ---- Connect / disconnect ---- */
+ 
++#if CONFIG_TAMY_MUSE_MESSAGES
++static void own_reset(void);
++#endif
++
+ static void disconnect(const char *why)
+ {
+ #if CONFIG_TAMY_ACTIVITY
+     tamy_activity_reset();   /* unsubscribed: Muse's state is unknown until the next snapshot */
++#endif
++#if CONFIG_TAMY_MUSE_MESSAGES
++    own_reset();             /* a message cut off mid-way isn't held */
+ #endif
+     muse_options_disconnected();
+     s_option_sending = false;
+@@ -2188,6 +2195,93 @@ static void tamy_probe(const char *event, cJSON *line, cJSON *payload)
+ }
+ #endif
+ 
++#if CONFIG_TAMY_MUSE_MESSAGES
++/*
++ * Tamygotchi: messages Muse starts on its own (a scheduled brief, a reminder).
++ * A reply to a request names the device it came from (chat_context.device_id,
++ * a phone's node id); Muse's own messages name none (M4 probe, 2026-11-29).
++ * With nothing of this gadget's own going on, such a message is collected from
++ * its deltas and held like a late reply, so the voice task plays it as a turn
++ * of its own: captions, and with CONFIG_MUSE_REPLY_NOTIFY the wake and ping.
++ */
++static struct {
++    bool active;
++    char id[80];
++    char *text;   /* TEXT_MAX, PSRAM, on first use */
++    size_t len;
++} s_own;
++
++static void own_reset(void)
++{
++    s_own.active = false;
++}
++
++static bool muse_initiated(cJSON *payload)
++{
++    cJSON *ctx = cJSON_GetObjectItem(payload, "chat_context");
++    const char *device = cJSON_GetStringValue(cJSON_GetObjectItem(ctx, "device_id"));
++    return cJSON_IsObject(ctx) && !(device && device[0]) && !cJSON_IsTrue(cJSON_GetObjectItem(payload, "is_thread"));
++}
++
++static void own_hold(void)
++{
++    if (!s_pending.replies) {
++        s_pending.replies = cJSON_CreateArray();
++    }
++    cJSON *row = cJSON_CreateObject();
++    if (!s_pending.replies || !row || !cJSON_AddStringToObject(row, "message_id", s_own.id) ||
++        !cJSON_AddStringToObject(row, "reply_to_message_id", "") ||
++        !cJSON_AddStringToObject(row, "display_text", s_own.text) ||
++        cJSON_GetArraySize(s_pending.replies) >= MAX_MSGS || !cJSON_AddItemToArray(s_pending.replies, row)) {
++        cJSON_Delete(row);
++        return;
++    }
++    ESP_LOGI(TAG, "Muse's own message (%u chars, no originating device): holding it for the voice task",
++             (unsigned)s_own.len);
++    s_incoming = true;
++}
++
++static void own_event(const char *event, cJSON *payload, cJSON *line)
++{
++    if (!strcmp(event, "delta.message_start")) {
++        const char *id = msg_id(payload, line);
++        s_own.active = id && muse_initiated(payload);
++        if (s_own.active) {
++            if (!s_own.text) {
++                s_own.text = static_cast<char *>(psram_alloc(TEXT_MAX));
++            }
++            s_own.active = s_own.text != nullptr;
++            strlcpy(s_own.id, id, sizeof(s_own.id));
++            s_own.len = 0;
++            if (s_own.text) {
++                s_own.text[0] = '\0';
++            }
++        }
++        return;
++    }
++    if (!s_own.active) {
++        return;
++    }
++    const char *id = msg_id(payload, line);
++    if (!id || strcmp(id, s_own.id)) {
++        return;
++    }
++    if (!strcmp(event, "delta.text_append")) {
++        const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "text"));
++        size_t room = TEXT_MAX - 1 - s_own.len;
++        size_t n = text ? whole_chars(text, strnlen(text, room)) : 0;
++        memcpy(s_own.text + s_own.len, text ? text : "", n);
++        s_own.len += n;
++        s_own.text[s_own.len] = '\0';
++    } else if (!strcmp(event, "delta.message_done")) {
++        s_own.active = false;
++        if (s_own.len) {
++            own_hold();
++        }
++    }
++}
++#endif
++
+ static void on_event(cJSON *line)
+ {
+     if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(line, "type")) ?: "", "event") != 0) {
+@@ -2236,6 +2330,11 @@ static void on_event(cJSON *line)
+         }
+     }
+     if (s_turn.phase == P_IDLE) {
++#if CONFIG_TAMY_MUSE_MESSAGES
++        if (!s_pending.active) {
++            own_event(event, payload, line);   /* a late reply of the gadget's own comes first */
++        }
++#endif
+         pending_event(event, payload, line);
+         return;
+     }

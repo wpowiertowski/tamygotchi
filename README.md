@@ -15,6 +15,8 @@ Without `idf` you get everything except firmware builds (GIFs and the simulator 
 
 Setup also makes `git submodule update` apply `tamy/patches/` to the SDK checkout (`tools/submodule-update.sh`), including when the pin moves. The patches stay local and are never committed to the submodule; `git status` hides them (`ignore = dirty`). To see them: `git -C third_party/muse-gadget-sdk diff`.
 
+To change the SDK: edit it in `third_party/muse-gadget-sdk`, then `tools/save-patch.sh tamy/patches/NNNN-name.patch` saves your edits as that patch, on top of the earlier ones.
+
 ## Day to day
 
 ```sh
@@ -28,6 +30,7 @@ tools/build.sh monitor         # serial log, decoded against the build
 ```
 
 `TAMY_PROBE=1` on build, flash and monitor logs every Muse subscription event (milestone M2).
+`.venv/bin/python3 tools/serial_log.py /dev/cu.usbmodem1201 build/logs/name.log --hours 8` records the board's log to a file (token and network names removed), through resets; the `.key.log` beside it has the probe, activity and connection lines.
 `tools/build.sh stock build` builds the SDK as shipped, for comparison.
 
 Get an SDK token at [gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens), then pair in the Muse app under Settings > Devices (Developer mode on).

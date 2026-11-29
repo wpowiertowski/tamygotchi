@@ -20,10 +20,10 @@ index d5ef75c..e8b2503 100644
          bool "Keep sending a voice note until Muse has it"
          depends on MUSE_HATCH
 diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
-index 28727b2..951575f 100644
+index 28727b2..7e1a74a 100644
 --- a/esp32/components/muse/muse_chat_session.cpp
 +++ b/esp32/components/muse/muse_chat_session.cpp
-@@ -2103,6 +2103,31 @@ static void incoming_play(uint32_t gen)
+@@ -2103,6 +2103,85 @@ static void incoming_play(uint32_t gen)
      }
  }
  
@@ -31,6 +31,50 @@ index 28727b2..951575f 100644
 +/* Tamygotchi M2 probe: one line per subscription event, to learn what reaches
 + * the gadget for work it didn't start (Muse app, schedules). Status payloads
 + * are printed (activity_code, status, titles); text deltas are only counted. */
++/* Appends obj's fields to buf as name=value: short strings, numbers and
++ * bools; long strings, and any field that may hold message words, by length;
++ * arrays by count; objects one level down. Returns the new length. */
++static size_t tamy_shape(char *buf, size_t size, size_t n, cJSON *obj, int depth)
++{
++    static const char *const WORDS[] = { "text", "content", "markdown", "body", "delta",
++                                         "title", "summary", "preview", "caption", "message" };
++    cJSON *f;
++    cJSON_ArrayForEach(f, obj) {
++        if (n >= size - 1) {
++            break;
++        }
++        const char *k = f->string ? f->string : "?";
++        bool words = false;
++        for (const char *w : WORDS) {
++            words = words || !strcmp(k, w);
++        }
++        int w;
++        if (cJSON_IsString(f) && !words && strlen(f->valuestring) <= 64) {
++            w = snprintf(buf + n, size - n, "%s=\"%s\" ", k, f->valuestring);
++        } else if (cJSON_IsString(f)) {
++            w = snprintf(buf + n, size - n, "%s=<%u bytes> ", k, (unsigned)strlen(f->valuestring));
++        } else if (cJSON_IsNumber(f)) {
++            w = snprintf(buf + n, size - n, "%s=%g ", k, f->valuedouble);
++        } else if (cJSON_IsBool(f)) {
++            w = snprintf(buf + n, size - n, "%s=%s ", k, cJSON_IsTrue(f) ? "true" : "false");
++        } else if (cJSON_IsNull(f)) {
++            w = snprintf(buf + n, size - n, "%s=null ", k);
++        } else if (cJSON_IsArray(f)) {
++            w = snprintf(buf + n, size - n, "%s=[%d] ", k, cJSON_GetArraySize(f));
++        } else if (depth == 0) {
++            w = snprintf(buf + n, size - n, "%s={ ", k);
++            n += w > 0 ? (size_t)w : 0;
++            n = n < size - 1 ? tamy_shape(buf, size, n, f, 1) : size - 1;
++            w = n < size - 1 ? snprintf(buf + n, size - n, "} ") : 0;
++        } else {
++            w = snprintf(buf + n, size - n, "%s={...} ", k);
++        }
++        n += w > 0 ? (size_t)w : 0;
++        n = n < size - 1 ? n : size - 1;
++    }
++    return n;
++}
++
 +static void tamy_probe(const char *event, cJSON *line, cJSON *payload)
 +{
 +    static unsigned s_appends;
@@ -49,13 +93,23 @@ index 28727b2..951575f 100644
 +    if (body) {
 +        cJSON_free(body);
 +    }
++    /* Other events with a payload: its shape, for telling who started a
++     * message (a reply to a request, or Muse on its own: a schedule, a brief).
++     * Short scalars are printed; message words never (tamy_shape). */
++    if (status || !cJSON_IsObject(payload)) {
++        return;
++    }
++    char shape[1024];
++    shape[0] = '\0';
++    tamy_shape(shape, sizeof(shape), 0, payload, 0);
++    ESP_LOGI("tamy.probe", "  %s payload: %s", event, shape);
 +}
 +#endif
 +
  static void on_event(cJSON *line)
  {
      if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(line, "type")) ?: "", "event") != 0) {
-@@ -2119,6 +2144,9 @@ static void on_event(cJSON *line)
+@@ -2119,6 +2198,9 @@ static void on_event(cJSON *line)
          last = v > last ? v : last;
      }
      cJSON *payload = cJSON_GetObjectItem(line, "payload");
