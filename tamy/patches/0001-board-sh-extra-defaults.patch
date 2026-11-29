@@ -1,0 +1,17 @@
+diff --git a/esp32/tools/muse/board.sh b/esp32/tools/muse/board.sh
+index 66d48d8..48aa874 100755
+--- a/esp32/tools/muse/board.sh
++++ b/esp32/tools/muse/board.sh
+@@ -173,6 +173,12 @@ if [ -n "${MUSE_POWER_TEST:-}" ]; then
+     [ -f "devices/sdkconfig.muse-$power_profile-power-test" ] || { echo "no power-test overlay for $board" >&2; exit 2; }
+     B=$B-power-test; defaults="$defaults;devices/sdkconfig.muse-$power_profile-power-test"
+ fi
++# Tamygotchi (tamy/patches/): MUSE_EXTRA_DEFAULTS adds sdkconfig overlays
++# (";"-separated, relative to esp32/ or absolute), applied last.
++# MUSE_BUILD_SUFFIX builds and flashes in build-muse-<profile>-<suffix>/, so a
++# stock build's sdkconfig doesn't hide the overlays.
++[ -n "${MUSE_EXTRA_DEFAULTS:-}" ] && defaults="$defaults;$MUSE_EXTRA_DEFAULTS"
++[ -n "${MUSE_BUILD_SUFFIX:-}" ] && B=$B-$MUSE_BUILD_SUFFIX
+ log=/tmp/muse_build_$board.log
+ # ESP-Mosaico: its Vibe Mode firmware installs an ESP-Iris System Update
+ # bundle (the app and its partition table; never the bootloader or the

@@ -1,0 +1,8 @@
+# Tamygotchi overlay, applied after the SDK's board profile
+# (devices/sdkconfig.muse-waveshare-s3-175c) by tools/build.sh.
+# Keep this small: only what Tamygotchi changes on top of the stock gadget.
+# Never put the SDK token here: pass it over serial (>sdk_token=mgst_...).
+
+# Wake the screen and ping when a late reply to a voice note arrives
+# (components/muse/Kconfig: MUSE_REPLY_NOTIFY, default n).
+CONFIG_MUSE_REPLY_NOTIFY=y

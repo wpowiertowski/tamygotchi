@@ -1,0 +1,67 @@
+diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
+index d5ef75c..e8b2503 100644
+--- a/esp32/components/muse/Kconfig
++++ b/esp32/components/muse/Kconfig
+@@ -711,6 +711,16 @@ menu "Muse"
+             motor (the SenseCAP Watcher), so a reply is noticed with the
+             device out of hand.
+ 
++    config TAMY_EVENT_PROBE
++        bool "Tamygotchi: log every chat subscription event"
++        default n
++        help
++            Logs one "tamy.probe" line per /chat/subscribe event: its name,
++            seq, the turn phase, its parent message and, for agent.status and
++            task.status, the payload. Text deltas are counted, not printed.
++            For finding out which events reach the gadget for work it didn't
++            start (Tamygotchi milestone M2). Build with TAMY_PROBE=1.
++
+     config MUSE_RESEND_NOTES
+         bool "Keep sending a voice note until Muse has it"
+         depends on MUSE_HATCH
+diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index 28727b2..951575f 100644
+--- a/esp32/components/muse/muse_chat_session.cpp
++++ b/esp32/components/muse/muse_chat_session.cpp
+@@ -2103,6 +2103,31 @@ static void incoming_play(uint32_t gen)
+     }
+ }
+ 
++#if CONFIG_TAMY_EVENT_PROBE
++/* Tamygotchi M2 probe: one line per subscription event, to learn what reaches
++ * the gadget for work it didn't start (Muse app, schedules). Status payloads
++ * are printed (activity_code, status, titles); text deltas are only counted. */
++static void tamy_probe(const char *event, cJSON *line, cJSON *payload)
++{
++    static unsigned s_appends;
++    if (!strcmp(event, "delta.text_append")) {
++        s_appends++;
++        return;
++    }
++    cJSON *seq = cJSON_GetObjectItem(line, "seq");
++    const char *parent = parent_id(payload);
++    bool status = !strcmp(event, "agent.status") || !strcmp(event, "task.status");
++    char *body = status ? cJSON_PrintUnformatted(payload) : nullptr;
++    ESP_LOGI("tamy.probe", "%s seq=%lld phase=%d pending=%d parent=%s appends=%u%s%.300s", event,
++             cJSON_IsNumber(seq) ? (long long)seq->valuedouble : -1LL, (int)s_turn.phase, (int)s_pending.active,
++             parent ? parent : "-", s_appends, body ? " " : "", body ? body : "");
++    s_appends = 0;
++    if (body) {
++        cJSON_free(body);
++    }
++}
++#endif
++
+ static void on_event(cJSON *line)
+ {
+     if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(line, "type")) ?: "", "event") != 0) {
+@@ -2119,6 +2144,9 @@ static void on_event(cJSON *line)
+         last = v > last ? v : last;
+     }
+     cJSON *payload = cJSON_GetObjectItem(line, "payload");
++#if CONFIG_TAMY_EVENT_PROBE
++    tamy_probe(event, line, payload);
++#endif
+     if (!strcmp(event, "widget.state_updated")) {
+         muse_options_receive(payload);
+         return;
