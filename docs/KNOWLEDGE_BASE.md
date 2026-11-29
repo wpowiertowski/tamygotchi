@@ -17,7 +17,8 @@ Every fact carries a status:
 | Framework | ESP-IDF (FreeRTOS) | Only framework with a vendor BSP for this board. Wi-Fi and BLE stacks need an RTOS. |
 | Language | C for drivers and board glue, C++ allowed for application code | BSP, LVGL and all chip drivers are C. ESP-IDF builds C and C++ side by side. |
 | UI | LVGL via the vendor BSP | The BSP already brings it in. |
-| ESP-IDF version | v5.5.x, pinned | A third-party project built and measured on this exact board with v5.5.4. Re-check the BSP before moving to v6.x. |
+| Firmware base | Meta's Muse Gadget ESP32 SDK (`facebookincubator/muse-gadget-sdk`, `esp32/`) | Official SDK with a ready profile for this exact board (`devices/sdkconfig.muse-waveshare-s3-175c`): avatar UI, push-to-talk, captions, settings, battery [V]. See `MUSE_WIDGET_DESIGN.md`. |
+| ESP-IDF version | **v6.0.3**, pinned | The Muse SDK states "Other versions aren't supported" and its CI builds with `espressif/idf:v6.0.3` [V]. Replaces the earlier v5.5.x choice (2026-11-29). |
 | Host | macOS, EIM via Homebrew | Espressif's documented install route. |
 | Editor | VS Code + ESP-IDF extension (optional) | Waveshare's recommendation; `idf.py` on the command line is enough. |
 | Build flow | ESP-IDF's native CMake build, driven by `idf.py` | See section 1.1. |
@@ -39,14 +40,16 @@ Pinning and reproducibility:
 
 | Layer | Pin | Status |
 |---|---|---|
-| ESP-IDF and toolchain, local | `eim install -i v5.5.x` | [V] |
-| ESP-IDF and toolchain, CI | `espressif/idf:v5.5.x` Docker tag. Docker Hub has `v5.5` through `v5.5.6` and `release-v5.5` (checked 2026-11-15) | [V] |
+| ESP-IDF and toolchain, local | `eim install -i v6.0.3`, or the SDK's documented `git clone -b v6.0.3 --recursive …` + `install.sh` | [V] |
+| ESP-IDF and toolchain, CI | `espressif/idf:v6.0.3` Docker tag (exists on Docker Hub, checked 2026-11-29) | [V] |
 | Components (BSP, LVGL, drivers) | `dependencies.lock`, committed | [V] |
 | Config | `sdkconfig.defaults`, committed | [V] |
 
-CI: `espressif/esp-idf-ci-action@v1` with `esp_idf_version: v5.5.x` and `target: esp32s3`. Its `esp_idf_version` input takes Docker Hub tags [V]. Local and CI should use the same patch version. v5.5.4 is the version the a3d project measured on this board; v5.5.6 is the newest 5.5.x tag on Docker Hub.
+CI: `espressif/esp-idf-ci-action@v1` with `esp_idf_version: v6.0.3` and `target: esp32s3`, as the Muse SDK's own workflow does [V]. Its `esp_idf_version` input takes Docker Hub tags [V].
 
-Host-side testing: ESP-IDF's `linux` target (`idf.py --preview set-target linux`) runs logic tests on the host. It is experimental in v5.5 and has only mock support for `driver` [V], so use it for application logic, not drivers. To iterate on the UI, a separate plain-CMake LVGL + SDL simulator build is an option [A].
+The Muse SDK builds boards by chaining sdkconfig overlays: `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-waveshare-s3-175c"`, wrapped by `tools/muse/board.sh build s3` [V]. This is still the plain ESP-IDF CMake flow above.
+
+Host-side testing: the Muse SDK has a desktop UI simulator (`esp32/simulator/`: CMake + SDL, no ESP-IDF needed) that compiles the production UI and avatar renderer. It draws a 412 × 412 SenseCAP Watcher window, not this board's 466 × 466 [V].
 
 An optional `Makefile` or `justfile` can wrap common `idf.py` commands. It must not replace them.
 
@@ -125,11 +128,13 @@ Source: `include/bsp/esp32_s3_touch_amoled_1_75c.h` in BSP v3.0.0, downloaded fr
 | LCD QSPI SCLK (`BSP_LCD_PCLK`) | 38 | |
 | LCD QSPI D0..D3 | 4, 5, 6, 7 | |
 | LCD RST | 1 | |
-| LCD TE | not defined in BSP | |
+| LCD TE | 13 (Muse SDK board file; not in BSP) [V] | |
 | LCD backlight | none (`GPIO_NUM_NC`, AMOLED) | |
 | PA enable (`BSP_POWER_AMP_IO`) | 46 | |
-| PWR button | not in BSP; check schematic (may go to AXP2101 PWRON) | |
-| BOOT button | not in BSP; 0 [A] | 0 [A] |
+| PWR button (top, right side) | AXP2101 PWRON, and through a BSS138 inverter to **GPIO 3** (high while held) [V, Muse SDK board file] | on the non-C sibling, read only from the PMU key latch |
+| BOOT button (bottom, right side) | **GPIO 0**, active low [V, Muse SDK board file] | 0 |
+
+The Muse SDK uses PWR (top) as push-to-talk and BOOT (bottom) as sleep/wake, power off (1.5 s hold) and Bluetooth setup (double press). A long PWR hold makes the PMU cut power; the SDK guards against that during a talk [V].
 
 What else the BSP 3.0.0 source shows [V]:
 
@@ -156,7 +161,7 @@ vendor BSP: waveshare/esp32_s3_touch_amoled_1_75c
         |
 esp_lcd (CO5300 QSPI) | touch (CST9217) | esp_codec_dev (ES8311, ES7210) | AXP2101 | QMI8658
         |
-ESP-IDF v5.5.x  (FreeRTOS, Wi-Fi, BLE, drivers)
+ESP-IDF v6.0.3  (FreeRTOS, Wi-Fi, BLE, drivers)
         |
 ESP32-S3R8
 ```
@@ -189,7 +194,7 @@ brew tap espressif/eim
 brew install eim
 
 # pinned ESP-IDF
-eim install -i v5.5.4
+eim install -i v6.0.3
 ```
 
 EIM prints how to activate the environment when it finishes. Record the exact activation command here once known: `________`
@@ -197,6 +202,8 @@ EIM prints how to activate the environment when it finishes. Record the exact ac
 Python 3.10 is the minimum for ESP-IDF [V].
 
 ### 4.2 Project bootstrap
+
+**Superseded for the Muse gadget:** build the Muse SDK's `esp32/` project instead (`MUSE_WIDGET_DESIGN.md` section 6). The steps below are only for a standalone BSP project, and need `idf >=6.0` in place of the 5.5 pins.
 
 ```bash
 idf.py create-project amoled175c-app
@@ -224,6 +231,8 @@ The ESP32-S3 has a built-in USB Serial/JTAG controller. If the Type-C port is wi
 ---
 
 ## 5. Repository layout (proposed)
+
+**Superseded** by `MUSE_WIDGET_DESIGN.md` section 6, where the Muse SDK is the firmware project. Kept for a standalone BSP project; its `idf` pin must become `>=6.0`.
 
 ```
 .
@@ -318,7 +327,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 - [ ] Download the schematic and fill in section 2.3
 - [ ] Resolve the RTC and TF questions in section 2.2
 - [ ] I2C scan; record addresses
-- [ ] Build an empty project with the BSP on v5.5.4
+- [ ] Flash the Muse prebuilt firmware with the Muse Gadget Web Flasher, pair it in the Muse app (Developer mode), confirm push-to-talk and captions
+- [ ] Build the Muse SDK from source for `s3` (the 1.75C profile) on ESP-IDF v6.0.3
 - [ ] Colour test: red, green, blue, white fills
 - [ ] Touch coordinates match display orientation
 - [ ] Speaker tone, then mic loopback
@@ -351,6 +361,12 @@ Datasheets
 Espressif
 - macOS setup: https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/macos-setup.html
 - esp-hal (Rust): https://docs.rs/crate/esp-hal/latest
+
+Muse gadgets (Meta)
+- Site: https://gadgets.muse.ai
+- SDK terms: https://gadgets.muse.ai/sdk-terms
+- SDK repo: https://github.com/facebookincubator/muse-gadget-sdk (read at commit `440e06f`, 2026-11-27, `esp32/version.txt` 1.0.0)
+- Web flasher: https://facebookincubator.github.io/muse-gadget-sdk/
 
 Third party
 - a3d example on this board (gap, byte order, IDF v5.5.4): https://components.espressif.com/components/0015/a3d/versions/0.9.3/examples/ESP-IDF/Waveshare_ESP32-S3-Touch-AMOLED-1.75C
