@@ -13,6 +13,8 @@ tools/setup.sh idf     # SDK submodule, brew tools, .venv, ESP-IDF v6.0.3 in ~/D
 
 Without `idf` you get everything except firmware builds (GIFs and the simulator work).
 
+Setup also makes `git submodule update` apply `tamy/patches/` to the SDK checkout (`tools/submodule-update.sh`), including when the pin moves. The patches stay local and are never committed to the submodule; `git status` hides them (`ignore = dirty`). To see them: `git -C third_party/muse-gadget-sdk diff`.
+
 ## Day to day
 
 ```sh

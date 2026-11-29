@@ -140,6 +140,7 @@ Keep the SDK as a pinned **git submodule** and keep our changes as an overlay. U
 ├── tools/
 │   ├── setup.sh                   # submodule, brew tools, .venv; `idf` adds ESP-IDF v6.0.3
 │   ├── env.sh                     # shared paths and overlay steps (sourced)
+│   ├── submodule-update.sh        # git submodule update: revert patches, check out the pin, apply them
 │   ├── build.sh                   # build | flash | monitor | token [s3]; `stock` for the SDK as shipped
 │   ├── sim.sh                     # build | run | shots | test: the SDK simulator as the 1.75C
 │   ├── preview.sh                 # strict compiles (host + firmware GCC) + GIFs of every animation
@@ -153,6 +154,8 @@ Toolchains live under `~/Developer`, not `~/`: ESP-IDF in `~/Developer/esp/esp-i
 Never commit the SDK token. Pass it over serial (`>sdk_token=mgst_…`).
 
 ### 6.1 How the overlay hooks in
+
+The patches live in the SDK's working tree only, never in a commit, so the pin stays upstream's commit. `tools/setup.sh` sets this clone's `submodule.third_party/muse-gadget-sdk.update` to `!tools/submodule-update.sh` (git refuses a command from `.gitmodules`), so `git submodule update` reverts the patches, checks out the recorded commit and applies them again; a patch that no longer fits stops the update with the SDK left clean. `.gitmodules` sets `ignore = dirty`, so `git status` shows only pin changes. `tools/build.sh` applies the patches before every build as well, which covers clones set up without `setup.sh`, and CI.
 
 | Piece | Mechanism | Status |
 |---|---|---|
