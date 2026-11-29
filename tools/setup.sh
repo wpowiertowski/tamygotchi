@@ -11,8 +11,12 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 
-echo "== SDK submodule"
+echo "== SDK submodule, with tamy/patches applied locally"
+# git submodule update runs tools/submodule-update.sh in this clone: the pinned
+# commit, then our patches in the working tree (never committed upstream).
+git -C "$here" config submodule.third_party/muse-gadget-sdk.update "!$here/tools/submodule-update.sh"
 git -C "$here" submodule update --init
+apply_patches   # also when the pin was already checked out (git skips the update then)
 
 if command -v brew >/dev/null 2>&1; then
     echo "== Homebrew: cmake ninja dfu-util python3"

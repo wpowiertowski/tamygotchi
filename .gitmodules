@@ -1,3 +1,4 @@
 [submodule "third_party/muse-gadget-sdk"]
 	path = third_party/muse-gadget-sdk
 	url = https://github.com/facebookincubator/muse-gadget-sdk
+	ignore = dirty

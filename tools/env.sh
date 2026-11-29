@@ -47,6 +47,20 @@ apply_patches() {
     done
 }
 
+# Takes our applied patches back out of the SDK, last first, leaving upstream's
+# files as they were. Patches that aren't applied are skipped.
+revert_patches() {
+    local p patches=("$here"/tamy/patches/*.patch) i
+    for (( i=${#patches[@]}-1; i>=0; i-- )); do
+        p=${patches[i]}
+        [ -e "$p" ] || continue
+        if git -C "$sdk" apply --reverse --check "$p" 2>/dev/null; then
+            git -C "$sdk" apply --reverse "$p"
+            echo "reverted $(basename "$p")"
+        fi
+    done
+}
+
 # Installs Tamy as the SDK's custom avatar (a directory upstream gitignores).
 # The firmware, the simulator and make_gifs.py all pick it up from there.
 install_avatar() {
