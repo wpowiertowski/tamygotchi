@@ -6,3 +6,12 @@
 # Wake the screen and ping when a late reply to a voice note arrives
 # (components/muse/Kconfig: MUSE_REPLY_NOTIFY, default n).
 CONFIG_MUSE_REPLY_NOTIFY=y
+
+# Muse's background activity on the face, and the chat subscription kept open
+# for it: on USB always, on battery while Muse is busy (tamy/patches/0003, M4).
+CONFIG_TAMY_ACTIVITY=y
+
+# Messages Muse starts on its own (a scheduled brief) shown like a late reply:
+# captions, wake and ping. Replies to requests from the phone stay off
+# (tamy/patches/0004).
+CONFIG_TAMY_MUSE_MESSAGES=y

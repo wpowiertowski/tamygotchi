@@ -20,6 +20,13 @@ jobs:
             -I $sdk/components/muse $sdk/tools/muse/anim.c tamy/avatar/muse_pixel.c \
             -lm -o /tmp/tamy_anim
           mkdir -p /tmp/frames && /tmp/tamy_anim /tmp/frames
+      - name: Activity logic (tamy/patches/0003) under ASan and UBSan
+        run: |
+          bash -c '. tools/env.sh && apply_patches'
+          muse=third_party/muse-gadget-sdk/esp32/components/muse
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I $muse tamy/tests/activity_test.c $muse/tamy_activity.c -o /tmp/activity_test
+          /tmp/activity_test
       - name: Strict compile and GIFs
         run: |
           python3 -m pip install --quiet pillow

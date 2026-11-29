@@ -86,6 +86,22 @@ Probe build on the 1.75C (`TAMY_PROBE=1`), a research request started from the M
 
 Consequence for the plan: R4 needs no `tamy.notify`, but it does need the subscription kept open, so M4 patches the idle close too. Options, cheapest on battery first: stay connected while the last `agent.status` is busy (but work started while disconnected is still missed); stay connected while on USB power; always stay connected (cost measured in M6). M4 maps `agent.status` to Tamy's working mood and `activity_text` to the activity line, with `task.status` (sub-agent count, completion) for the activity list.
 
+### 3.2 M4 findings: who started a message (2026-11-29) [V]
+
+The probe extended to print payload shapes one level deep (never message words), on the 1.75C overnight and with two scheduled test messages:
+
+| Message | `chat_context` | `metadata.source` | Before it |
+|---|---|---|---|
+| Reply to a request typed in the Muse iPhone app | `device_id` = the phone's node id (the same id `node.disconnected` names), `event_kind="message"`, `originating_channel="main"` | `"runtime"` | `agent.status` busy with labels |
+| Scheduled message (the morning brief, two one-off tests) | **no `device_id`**; otherwise the same | `"runtime"` | `tasks.updated` `kind="runs"` for its `job_id`: `running`, then `succeeded` 2 to 24 s before the message |
+
+- Message ids don't tell them apart: in both, `agent.status.message_id` is the reply's own id (`assistant-msg-<id>`), and `reply_to_message_id` is empty.
+- `tasks.updated` (no `seq`) reports every scheduler run, including Muse's own hourly housekeeping (`heartbeat`, `deterministic-doctor`, `feed-pulse-NN`) that sends nothing, so a run alone isn't a message.
+- Muse's own messages arrive whole, often in a single `delta.text_append`; no `message.assistant` row came in any capture. Other new events: `delta.presentation` (an HTML widget), `goal.updated`, `service.notice`, `feed.updated`.
+- With the subscription kept open on USB (§6.3), the server ends the stream about every 2 hours ("receive failed"); the gadget is back within about 10 s. One outage overnight ("Can't reach hatch.metaaivm.com") recovered on its own.
+
+Rule (`0004`): a message that names no originating device is Muse's own, and the gadget shows it; one that names a device is a reply to that device, and stays there.
+
 ---
 
 ## 4. Architecture
@@ -106,7 +122,7 @@ Changes by Tamygotchi, smallest first:
 
 1. **Character:** our own `muse_pixel.c` (64 × 64, the same state set). Prototype in the SDK's desktop simulator (`esp32/simulator/`, CMake + SDL), which runs the production UI. Its default window is 412 × 412 (SenseCAP Watcher); `MUSE_SIM_BOARD=w175` gives this board's 466 × 466 round panel with side keys, and `tools/sim.sh` sets it.
 2. **Config overlay:** `sdkconfig.tamygotchi`, loaded last in the `SDKCONFIG_DEFAULTS` chain (e.g. default volume, `CONFIG_MUSE_REPLY_NOTIFY`).
-3. **Activity (R4):** a small patch to `muse_chat_session.cpp` `on_event()`. Status events that aren't ours go to the UI as "working" / "done" instead of being dropped. Plus an activity list screen.
+3. **Activity (R4, M4):** `0003-activity.patch` (§6.3). Every `agent.status` goes to a small activity module; with nothing going on at the gadget, the face shows Muse working and what it's doing, and a happy bounce when it's done. The chat subscription stays open on USB power, and on battery while Muse is busy. `0004-muse-messages.patch` plays messages Muse starts on its own (a scheduled brief) like a late reply (§3.2).
 4. **Pet mechanics:** mood and needs driven by activity and interaction, kept on the device (NVS).
 5. **Optional command:** `tamy.notify(title, phase)` advertised in `link.register`, so Muse can post activity explicitly when asked to. This is the native replacement for the connector idea.
 
@@ -136,11 +152,16 @@ Keep the SDK as a pinned **git submodule** and keep our changes as an overlay. U
 │   ├── sdkconfig.probe            # M2 probe overlay (TAMY_PROBE=1)
 │   └── patches/                   # small upstream patches, applied with git apply
 │       ├── 0001-board-sh-extra-defaults.patch
-│       └── 0002-chat-session-event-probe.patch
+│       ├── 0002-chat-session-event-probe.patch
+│       ├── 0003-activity.patch    # M4: Muse's background activity on the face
+│       └── 0004-muse-messages.patch   # M4: Muse's own messages (a scheduled brief) on the gadget
+├── tamy/tests/activity_test.c     # host test of the activity logic (CI, ASan/UBSan)
 ├── tools/
 │   ├── setup.sh                   # submodule, brew tools, .venv; `idf` adds ESP-IDF v6.0.3
 │   ├── env.sh                     # shared paths and overlay steps (sourced)
 │   ├── submodule-update.sh        # git submodule update: revert patches, check out the pin, apply them
+│   ├── save-patch.sh              # your SDK edits -> a tamy/patches/ file, on top of the earlier ones
+│   ├── serial_log.py              # the board's serial log to a file, redacted, across resets, for hours
 │   ├── build.sh                   # build | flash | monitor | token [s3]; `stock` for the SDK as shipped
 │   ├── sim.sh                     # build | run | shots | test: the SDK simulator as the 1.75C
 │   ├── preview.sh                 # strict compiles (host + firmware GCC) + GIFs of every animation
@@ -162,7 +183,9 @@ The patches live in the SDK's working tree only, never in a commit, so the pin s
 | Avatar | The SDK builds `esp32/components/muse/avatar/muse_pixel.c` instead of its default when the file exists (`components/muse/CMakeLists.txt`, "Custom avatar" in the build log). That directory is gitignored upstream | [V] |
 | sdkconfig | `board.sh` has no hook for extra overlays, so `0001-board-sh-extra-defaults.patch` adds `MUSE_EXTRA_DEFAULTS` (appended last to `SDKCONFIG_DEFAULTS`) and `MUSE_BUILD_SUFFIX` (build dir `build-muse-<profile>-tamy/`). The suffix matters: ESP-IDF applies defaults only to options missing from an existing `sdkconfig`, so a stock build dir would mask the overlay | [V] patch applies to `440e06f` |
 | Overlay content | `CONFIG_MUSE_REPLY_NOTIFY=y` (wake and ping on a late voice-note reply). Model ID left as upstream so pairing is unaffected | [V] in the built `sdkconfig` |
-| Event probe (M2) | `0002-chat-session-event-probe.patch` adds `CONFIG_TAMY_EVENT_PROBE` (default n) and one `tamy.probe` log line per `/chat/subscribe` event in `on_event()`: name, seq, turn phase, pending flag, parent message, and the payload of `agent.status` / `task.status`. Text deltas are counted, not printed. `TAMY_PROBE=1 tools/build.sh build` turns it on, in its own build dir | [V] builds; compiled out of normal builds |
+| Activity (M4) | `0003-activity.patch` adds `CONFIG_TAMY_ACTIVITY` (default n; on in `sdkconfig.tamygotchi`), `tamy_activity.c`, and hooks in the chat session, the face and Settings (§6.3) | [V] builds; on the board: see M4 |
+| Muse's messages (M4) | `0004-muse-messages.patch` adds `CONFIG_TAMY_MUSE_MESSAGES` (default n; on in `sdkconfig.tamygotchi`) and its path in `muse_chat_session.cpp` (§6.3) | [V] on the board |
+| Event probe (M2, M4) | `0002-chat-session-event-probe.patch` adds `CONFIG_TAMY_EVENT_PROBE` (default n) and one `tamy.probe` log line per `/chat/subscribe` event in `on_event()`: name, seq, turn phase, pending flag, parent message, the payload of `agent.status` / `task.status`, and for other events the payload's shape one level deep: short values, array sizes, and fields that may hold message words by length only. Text deltas are counted, not printed. `TAMY_PROBE=1 tools/build.sh build` turns it on, in its own build dir | [V] builds; compiled out of normal builds |
 
 ### 6.2 Tamy, the character
 
@@ -174,6 +197,22 @@ The patches live in the SDK's working tree only, never in a commit, so the pin s
 
 Checked: strict compile with host clang and with the firmware's `xtensa-esp32s3-elf-gcc` (the first firmware build failed on GCC's `maybe-uninitialized` for the sprout's limb structs, which clang doesn't flag; fixed, and `tools/preview.sh` now runs both compilers); ASan/UBSan over all 16 animations; GIFs of every animation reviewed; all 70 simulator tests pass with Tamy installed; headless 466 × 466 screenshots of every face. Not yet checked: frame time on the S3 (< 10 ms).
 
+### 6.3 Activity on the face (M4)
+
+Decisions (2026-11-28): stay subscribed on USB, on battery only while Muse is busy; show the working mood plus a one-line activity, no list page yet; a happy bounce when done; don't show replies to requests started elsewhere; the words on by default with a setting to hide them; a sleeping screen stays asleep. Added 2026-11-29: messages Muse starts on its own (a scheduled brief) do show on the gadget, waking it, as a late reply does.
+
+| Piece | Where | What |
+|---|---|---|
+| State | `tamy_activity.c` | Fed every `agent.status` (`agent_id`, `activity_code`, `activity_text`). Busy while any of up to 4 agents is busy (`activity_code` not `online` / `idle`). The label is Muse's specific `activity_text`; generic ones ("is working", "is responding") keep the last label. Busy to idle counts as **done**, except at the end of the gadget's own request (the session shows that itself), after 15 silent minutes, or on a disconnect. The session task writes; the UI reads under a sequence count with bounded retries, so neither blocks |
+| Session | `muse_chat_session.cpp` | Feeds `on_event()`'s `agent.status`; clears the state in `disconnect()`. The idle close (10 min) is skipped while `tamy_keep_subscribed()`: on USB (`!muse_state_on_battery_real()`), or busy. After an idle close on battery, plugging in USB subscribes again |
+| Face | `muse_ui.c` | With the real mode IDLE and Muse busy, the frame shows THINKING with `pose.working = 1` (Tamy's working animation, as a call's WORKING view) and the state line says the label, or "Working". The override comes after `s_last_mode`, so `mode_watch` keeps comparing the real mode. On the classic face the state line is one line, dotted past 55% of the width. The v1.0 home layout (BLE gadget builds, the simulator) shows the pose but its state line is the home's own |
+| Done | `muse_ui.c` | `muse_state_make_happy()` for a finish under 5 s old, only with the screen on (it pokes, which would wake it) |
+| Setting | `muse_settings*.c` | Settings > Display > "Show Muse's activity" (NVS `tamy_act_text`, default on): off keeps the pose, the line says "Working" |
+| Log | `tamy.activity` | One line per change: busy with its label, done, or idle without done |
+| Muse's messages | `muse_chat_session.cpp` (`0004`) | With no turn running and no request of the gadget's own pending, a `delta.message_start` whose `chat_context` names no `device_id` (and isn't in a thread) starts collecting that message's `delta.text_append` text (up to `TEXT_MAX`); at `delta.message_done` it's held as a row `{message_id, reply_to_message_id: "", display_text}` in `s_pending.replies` and `s_incoming` is set, so the voice task plays it like a late reply: captions, reply audio with the speaker on, the latest-reply page, and with `MUSE_REPLY_NOTIFY` the wake, flash and ping. A disconnect drops a message cut off mid-way |
+
+Not covered: work or messages that start while the gadget is unsubscribed on battery; a message Muse starts while the gadget is in a turn of its own; `task.status` (sub-agents) is unused until an activity list.
+
 ## 7. Milestones
 
 | # | Goal | Done when |
@@ -182,7 +221,7 @@ Checked: strict compile with host clang and with the firmware's `xtensa-esp32s3-
 | M1 | Source build | `tools/muse/board.sh build s3` on IDF v6.0.3 matches M0 behaviour. **Builds** (with Tamy and the overlay: 2.36 MB, 44% of the 4 MB app partition free); **Done on the board** (2026-11-28): flashed, token over serial, paired from the iPhone app, push-to-talk gives captions |
 | M2 | Activity probe | Serial log of every `/chat/subscribe` event while Muse runs a background task started from the phone. Decides whether R4 needs only a UI patch or also `tamy.notify`. **Done:** the events arrive, so no `tamy.notify`; the SDK's 10-minute idle close must be patched (§3.1) |
 | M3 | Own character | Tamygotchi `muse_pixel.c` in the simulator, then on device, every state animated. **On host: done** (GIFs reviewed, simulator as the 1.75C); on device pending |
-| M4 | Activity UI | Working mood plus activity list from M2's events |
+| M4 | Activity UI | Working mood plus activity line from M2's events; Muse's own messages shown. **Done on the board** (2026-11-29): Muse's work from the phone shows as busy with its labels, then done; replies to phone requests stay off the gadget; a scheduled message arrived with no originating device, played as a turn (148 chars, 11 s of audio) and is on the latest-reply page; the subscription stayed open overnight on USB. The activity list page is deferred |
 | M5 | Pet layer | Mood and needs, persisted; reactions to touch and motion gestures |
 | M6 | Power | Battery runtime measured (SDK has a power-test profile `sdkconfig.muse-waveshare-s3-175c-power-test`) |
 
