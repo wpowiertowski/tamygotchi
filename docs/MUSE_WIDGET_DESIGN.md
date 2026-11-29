@@ -56,6 +56,37 @@ Meta ships two different things under the Muse name, and they behave very differ
 
 Conclusion: R1 and R3 need the Model API. R4 can come from either source: your own agent (complete and reliable) or the consumer Muse via a connector (partial, driven by prompts).
 
+### 2.4 Alternative: Claude Duet and the Claude API (researched 2026-11-29)
+
+**Claude Duet** is Anthropic's proactive personal agent, a research preview announced 2026-10-21.
+
+| Item | Detail | Status |
+|---|---|---|
+| Surfaces | Standalone iOS and Android app, and claude.ai on the web | [V] |
+| Access | Waitlist; Pro, Max and Ultra plans; US, India, Indonesia, Brazil, Japan. Not Team or Enterprise yet | [V] |
+| Background work | Runs in its own VM with a browser; "checks your connected accounts every few hours"; morning brief; Tasks tab; approval before sending, paying, signing or deleting | [V] |
+| Voice | Input "typed or spoken". Voice mode on phone only; web has dictation only | [V] input / [S] modes |
+| Connectors | "works with the connectors you've connected in Claude" (Gmail, Calendar, Drive, Slack with limits, …) | [V] |
+| Custom MCP connectors | Not documented for Duet. One reviewer reports scheduled runs **cannot** use custom connectors | [S] |
+| API, SDK, webhook, device integration | None documented. Activity is visible only in the Duet app and claude.ai | [V] (absent from all four official pages) |
+
+Duet therefore has the same shape as the consumer Muse (2.1), with one more limit. An external device cannot send it messages or read its activity. The connector route, where Duet calls your bridge, is undocumented, and reportedly unavailable for background runs, which are the runs R4 needs.
+
+Possible experiment, not a design dependency: add the bridge's MCP endpoint as a custom connector in Claude and check whether Duet lists it. If it does, Duet can post to the widget during an interactive chat.
+
+**Claude API and Managed Agents** fit the bridge (section 6.3). They work with the device protocol in section 4 unchanged:
+
+| Need | Claude feature | Status |
+|---|---|---|
+| R3 streamed reply | Messages API streaming (`client.messages.stream`), or Managed Agents session SSE with live previews (`event_deltas[]=agent.message`) | [V] |
+| R4 async activity | Managed Agents: long-lived sessions with an SSE event stream (`GET /v1/sessions/{id}/events/stream`), `session.status_running` / `session.status_idle` events, HMAC-signed webhooks (e.g. `session.status_idled`), and cron **scheduled deployments** that start sessions on their own | [V] |
+| Widget tools | Custom tools: the agent emits `agent.custom_tool_use`, the bridge runs it (e.g. `widget_post_activity`) and returns `user.custom_tool_result`. MCP toolsets are also supported | [V] |
+| R1 voice in | **No audio input in the Messages API** found; transcribe first | [S] (secondary sources; no official page either way) |
+| Models | `claude-opus-5-5` (default, $4 / $20 per 1M tokens), `claude-sonnet-5-5` ($2 / $10), `claude-haiku-5-5` ($0.10 / $0.50) | [V] |
+| Managed Agents cost | Tokens plus session running time at $0.08/hour. Beta | [V] |
+
+Speech-to-text still needs a separate service. Meta's realtime ASR (2.2) works with a Claude backend; so does any other streaming STT.
+
 ---
 
 ## 3. Architecture
@@ -191,6 +222,22 @@ Suggested language: Python (asyncio). Pipecat and LiveKit already ship Meta STT 
 
 Limits: this only reports what Muse decides to report. It is not a full feed of Muse's activity. Muse can change behaviour without notice.
 
+### 6.3 Backend C: Claude (alternative to A)
+
+Same device protocol; only the bridge's agent half changes. The STT relay stays as in 6.1.
+
+**C1, Messages API, loop on the bridge.** Closest to backend A: final transcript → `client.messages.stream(...)` → text deltas become `reply_delta`. The bridge runs tools and background jobs and owns the event log.
+
+**C2, Managed Agents (better fit for R4).**
+
+1. One persisted agent config (system prompt for the character, custom tools `widget_post_activity` and `widget_say`, optional MCP toolsets), created once and referenced by ID.
+2. A long-lived session per device. Push-to-talk turns arrive as `user.message` events.
+3. The bridge holds the session's SSE stream: `agent.message` previews → `reply_delta`; `session.status_running` / `session.status_idle` → `thinking` / `idle` moods; `agent.custom_tool_use` for `widget_post_activity` → `activity` event, then `user.custom_tool_result`.
+4. Background work: scheduled deployments (cron) start their own sessions, for example a morning brief or a periodic inbox check. Webhooks (`session.status_idled`) tell the bridge when a run finishes, without holding a stream open.
+5. The SSE stream does not replay. On reconnect, list the session's events and dedupe by ID. The device's `last_seq` replay is still the bridge's job.
+
+Trade-offs: C2 is beta and bills session running time on top of tokens, but Anthropic hosts the agent loop and the scheduler. C1 has no beta dependency, but the bridge must schedule everything itself.
+
 ---
 
 ## 7. Repository layout
@@ -237,6 +284,8 @@ CI: `espressif/esp-idf-ci-action@v1` with `path: firmware`.
 | Speech output later | No Meta TTS [V]. Would need another provider or on-device chimes only |
 | Battery life with Wi-Fi always on | Unknown until measured (M7) |
 | Consumer Muse behaviour | Connector behaviour depends on prompts and can change without notice |
+| Claude Duet integration | No API. Custom connectors in Duet undocumented; reportedly not usable in scheduled runs. Re-check as the preview evolves |
+| Claude audio input | Not found in the Messages API; confirm on platform.claude.com before choosing STT |
 
 ---
 
@@ -250,3 +299,11 @@ CI: `espressif/esp-idf-ci-action@v1` with `path: firmware`.
 - Muse custom integrations (third party): https://parallel.ai/articles/meta-muse-custom-integrations
 - Muse connectors opened (2026-09-18): https://runtimewire.com/article/meta-opens-muse-connectors-developers
 - Vendor BSP v3.0.0: https://components.espressif.com/components/waveshare/esp32_s3_touch_amoled_1_75c
+- Introducing Claude Duet (2026-10-21): https://claude.com/resources/articles/claude-duet
+- Get started with Claude Duet: https://support.claude.com/en/articles/17631495-get-started-with-claude-duet
+- Claude Duet product page: https://claude.com/product/claude-duet
+- Claude Duet safety, privacy and security: https://claude.com/resources/articles/claude-duet-safety-privacy-and-security
+- Duet review, custom connectors in scheduled runs (secondhand): https://superpowerdaily.com/posts/anthropic-opens-claude-duet-preview-for-ai-work-that-keeps-going-between-chats
+- Duet connectors open questions: https://tokenrip.com/blog/claude-duet
+- Duet first-hand review: https://taylorarndt.substack.com/p/taylors-teardowns-claude-duet
+- Claude custom connectors (remote MCP): https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
