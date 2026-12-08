@@ -32,7 +32,7 @@ static float bayer(int x, int y)
 
 /* The moon's disc and the shadow disc that cuts the crescent out of it,
  * shifted so the crescent itself, not the whole disc, sits mid-screen. */
-#define SX 7
+#define SX 5   /* 7, then 2 cells left at the owner's request */
 #define SY (-2)
 #define CX (31.5f + SX)
 #define CY (32.5f + SY)
