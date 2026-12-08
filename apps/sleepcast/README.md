@@ -20,7 +20,9 @@ tools/lab sleepcast monitor
 
 sleepcast owns the whole flash (docs/FLASH_MAP.md): table at 0x8000, `nvs` at 0x9000, the app at 0x10000, `stories` from 0x410000 to the 32 MB end (28 MB, about 2 hours at 32 kbps). `tools/lab sleepcast flash` writes the bootloader, the table and the app, never `nvs` or `stories`; switching the board from another app to sleepcast erases everything first (`--wipe`), so nothing of Muse stays. Stories will get their own command (`tools/lab sleepcast stories <dir>`, S3).
 
-The console (USB serial, 115200) takes bring-up commands for now: `>status`, `>tone` (as a press), `>flashtest` (S2's test; erases and rewrites four sectors of `stories`).
+The console (USB serial, 115200) takes bring-up commands for now: `>status`, `>tone` (as a press), `>flashtest` (S2's test; erases and rewrites four sectors of `stories`), `>power` (die temperature, USB, battery, charger), `>pm` (the clock and time at each power mode since boot), `>cpu` (each task's share since boot).
+
+Power: idle and dark, the CPU runs at 20 MHz and light-sleeps (not while a computer is on USB: the console keeps it awake); a button or a touch wakes it.
 
 ## Stories
 
@@ -34,5 +36,6 @@ DRM-free audio the parent supplies: own recordings, public-domain audiobooks, bo
 | `CONFIG_SC_VOLUME_CEILING` | 40 | the loudest a story may play, in percent, until the parent sets it |
 | `CONFIG_SC_FADE_IN_MS` / `CONFIG_SC_FADE_OUT_MS` | 2000 / 3000 | fades in and out |
 | `CONFIG_SC_GLYPH_MS` | 5000 | how long the dim glyph shows after a press |
+| `CONFIG_SC_CPU_MIN_MHZ` | 20 | the CPU clock when idle (40 MHz crystal ÷ a whole number: 40, 20, 13, 10); 240 while the glyph shows or audio plays |
 
 Set them in `sdkconfig.defaults` to keep them.

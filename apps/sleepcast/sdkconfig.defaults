@@ -25,3 +25,20 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # Logs over the native USB (USB Serial/JTAG), the board's only port
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Each task's share of the CPU, for the console's >cpu (power and heat work)
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
+
+# Power management (2026-12-07): the CPU between CONFIG_SC_CPU_MIN_MHZ and
+# 240 MHz, light sleep while idle and dark (sc_power). The USB console keeps
+# the board out of light sleep while a computer is connected, so logs keep
+# flowing; on a charger it sleeps. Pins keep their state in light sleep (the
+# workaround would float the panel's and touch's resets and the amp enable).
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+# CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND is not set
+# Time at each CPU speed and in light sleep, for the console's >pm
+CONFIG_PM_PROFILING=y

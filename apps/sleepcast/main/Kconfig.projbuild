@@ -27,6 +27,16 @@ menu "sleepcast"
         range 0 10000
         default 3000
 
+    config SC_CPU_MIN_MHZ
+        int "Lowest CPU clock when idle (MHz)"
+        range 10 40
+        default 20
+        help
+            The CPU runs at 240 MHz while the glyph shows or audio plays, and
+            drops to this when idle and dark, with light sleep where it can.
+            The ESP32-S3 takes 240, 160 or 80 MHz, or its 40 MHz crystal
+            divided by a whole number: 40, 20, 13, 10.
+
     config SC_GLYPH_MS
         int "How long the dim glyph shows after a press (ms)"
         range 1000 30000

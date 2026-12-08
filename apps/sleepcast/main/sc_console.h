@@ -14,10 +14,14 @@ typedef enum {
     SC_CMD_STATUS,
     SC_CMD_TONE,        /* as a press would: start (the S1 tone) or stop */
     SC_CMD_FLASHTEST,   /* S2 */
+    SC_CMD_POWER,       /* the chip's temperature, USB, battery, charger */
+    SC_CMD_CPU,         /* each task's share of the CPU since boot */
+    SC_CMD_PM,          /* the clock now, and time in each power mode */
 } sc_cmd_t;
 
-/* The driver, and a task reading lines. */
-esp_err_t sc_console_init(void);
+/* The driver, and a task reading lines; on_cmd runs (on that task) after
+ * each command is queued, to wake the main loop. */
+esp_err_t sc_console_init(void (*on_cmd)(void));
 
 /* The next command, or SC_CMD_NONE. */
 sc_cmd_t sc_console_take(void);

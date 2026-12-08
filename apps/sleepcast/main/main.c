@@ -8,15 +8,19 @@
  */
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "sc_board.h"
+#include "esp_heap_caps.h"
 #include "sc_console.h"
 #include "sc_player.h"
+#include "sc_power.h"
 #include "sc_state.h"
 #include "sc_store.h"
 #include "sc_ui.h"
@@ -36,6 +40,20 @@ static const char *TAG = "sleepcast";
 
 static sc_state_t s_state;
 static QueueHandle_t s_player_events;
+static TaskHandle_t s_main;
+
+/* Something happened: the main loop, waiting while idle and dark, looks. */
+static void IRAM_ATTR wake_main_from_isr(void)
+{
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_main, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static void wake_main(void)
+{
+    xTaskNotifyGive(s_main);
+}
 
 static uint32_t now_ms(void)
 {
@@ -46,6 +64,7 @@ static uint32_t now_ms(void)
 static void on_player_event(sc_event_t ev)
 {
     xQueueSend(s_player_events, &ev, 0);
+    wake_main();
 }
 
 static void step(sc_event_t ev)
@@ -93,6 +112,28 @@ static void command(sc_cmd_t cmd)
         sc_console_answer("flashtest", err, detail);
         break;
     }
+    case SC_CMD_POWER:
+        sc_board_power(detail, sizeof(detail));
+        sc_console_answer("power", ESP_OK, detail);
+        break;
+    case SC_CMD_CPU: {
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS
+        char *stats = heap_caps_malloc(2048, MALLOC_CAP_DEFAULT);
+        if (stats) {
+            vTaskGetRunTimeStats(stats);
+            printf("%s", stats);
+            free(stats);
+        }
+        sc_console_answer("cpu", stats ? ESP_OK : ESP_ERR_NO_MEM, "since boot, per task");
+#else
+        sc_console_answer("cpu", ESP_ERR_NOT_SUPPORTED, "build without FreeRTOS run-time stats");
+#endif
+        break;
+    }
+    case SC_CMD_PM:
+        sc_power_report(detail, sizeof(detail));
+        sc_console_answer("pm", ESP_OK, detail);
+        break;
     case SC_CMD_NONE:
         break;
     }
@@ -100,20 +141,27 @@ static void command(sc_cmd_t cmd)
 
 void app_main(void)
 {
+    s_main = xTaskGetCurrentTaskHandle();
     s_player_events = xQueueCreate(8, sizeof(sc_event_t));
+    if (sc_power_init() != ESP_OK) {
+        ESP_LOGW(TAG, "no power management: the CPU stays at full speed");
+    }
+    sc_power_awake(true);   /* bring-up at full speed */
     if (sc_ui_init() != ESP_OK) {
         ESP_LOGE(TAG, "no display; stopping");
         return;
     }
+    sc_ui_set_wake(wake_main_from_isr);
     if (sc_board_init() != ESP_OK) {
         ESP_LOGE(TAG, "board init failed; stopping");
         return;
     }
+    sc_board_set_wake(wake_main_from_isr);
     if (sc_player_init(on_player_event) != ESP_OK) {
         ESP_LOGE(TAG, "no audio; stopping");
         return;
     }
-    if (sc_console_init() != ESP_OK) {
+    if (sc_console_init(wake_main) != ESP_OK) {
         ESP_LOGW(TAG, "no console");
     }
 
@@ -144,6 +192,17 @@ void app_main(void)
         }
         command(sc_console_take());
         step(SC_EV_TICK);
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+
+        /* Idle and dark, buttons up: let the CPU drop and sleep until a
+         * button, a touch, the player or the console wakes us. Otherwise
+         * full speed, polling the buttons and timing the state machine. */
+        bool idle = s_state.mode == SC_IDLE && !s_state.glyph && sc_board_buttons_up();
+        sc_power_awake(!idle);
+        if (idle) {
+            sc_board_arm_wake();
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        }
     }
 }

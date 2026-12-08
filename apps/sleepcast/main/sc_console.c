@@ -15,6 +15,7 @@
 static const char *TAG = "sc_console";
 
 static QueueHandle_t s_cmds;
+static void (*s_on_cmd)(void);
 
 static void handle_line(const char *line)
 {
@@ -25,6 +26,9 @@ static void handle_line(const char *line)
         { ">status", SC_CMD_STATUS },
         { ">tone", SC_CMD_TONE },
         { ">flashtest", SC_CMD_FLASHTEST },
+        { ">power", SC_CMD_POWER },
+        { ">cpu", SC_CMD_CPU },
+        { ">pm", SC_CMD_PM },
     };
     if (line[0] != '>') {
         return;   /* not for us: the console's other traffic */
@@ -32,6 +36,9 @@ static void handle_line(const char *line)
     for (size_t i = 0; i < sizeof(CMDS) / sizeof(CMDS[0]); i++) {
         if (!strcmp(line, CMDS[i].text)) {
             xQueueSend(s_cmds, &CMDS[i].cmd, 0);
+            if (s_on_cmd) {
+                s_on_cmd();
+            }
             return;
         }
     }
@@ -61,8 +68,9 @@ static void task(void *arg)
     }
 }
 
-esp_err_t sc_console_init(void)
+esp_err_t sc_console_init(void (*on_cmd)(void))
 {
+    s_on_cmd = on_cmd;
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&cfg), TAG, "driver");
     usb_serial_jtag_vfs_use_driver();   /* logs and answers through the same driver */

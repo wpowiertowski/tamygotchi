@@ -10,6 +10,7 @@
 #include "driver/i2s_std.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
+#include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -25,11 +26,12 @@ static const char *TAG = "sc_player";
 #define TONE_LEVEL 0.2f          /* about -14 dBFS: quiet, under the volume ceiling */
 
 typedef struct {
+    bool stop;                   /* else play a tone */
     uint32_t hz, ms;
-} play_t;
+} cmd_t;
 
 static esp_codec_dev_handle_t s_spk;
-static QueueHandle_t s_play;
+static QueueHandle_t s_cmds;   /* the task blocks on it: no polling, so the chip can sleep */
 static sc_player_event_fn s_on_event;
 static atomic_uint s_fade_ms;    /* nonzero: fade out over this */
 static atomic_bool s_stop;       /* stop now (a short ramp) and close */
@@ -126,12 +128,12 @@ static esp_err_t tone(uint32_t hz, uint32_t ms)
 static void task(void *arg)
 {
     (void)arg;
-    play_t p;
+    cmd_t p;
     for (;;) {
-        if (xQueueReceive(s_play, &p, pdMS_TO_TICKS(50)) != pdTRUE) {
-            if (atomic_exchange(&s_stop, false)) {
-                close_quietly();
-            }
+        xQueueReceive(s_cmds, &p, portMAX_DELAY);
+        if (p.stop) {
+            atomic_store(&s_stop, false);
+            close_quietly();
             continue;
         }
         close_quietly();   /* still open from the last one (its silent fade): start clean */
@@ -151,8 +153,15 @@ static void task(void *arg)
 esp_err_t sc_player_init(sc_player_event_fn on_event)
 {
     s_on_event = on_event;
-    /* 16-bit mono at 24 kHz on the BSP's pins, before the BSP's speaker init
-     * (which would set up 22050 Hz). */
+    /* Output only, and running only while something plays: the codec library
+     * enables the I2S channel when it opens and disables it when it closes, so
+     * I2S, and the power lock it holds, are on only during audio (sc_power).
+     * The BSP's bsp_audio_init() would set up input as well and leave both
+     * running for good. The ES8311 as the BSP's speaker init sets it up. */
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(CONFIG_BSP_I2S_NUM, I2S_ROLE_MASTER);
+    chan.auto_clear = true;
+    i2s_chan_handle_t tx;
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan, &tx, NULL), TAG, "I2S channel");
     const i2s_std_config_t i2s = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
@@ -161,22 +170,45 @@ esp_err_t sc_player_init(sc_player_event_fn on_event)
             .bclk = BSP_I2S_SCLK,
             .ws = BSP_I2S_LCLK,
             .dout = BSP_I2S_DOUT,
-            .din = BSP_I2S_DSIN,
+            .din = I2S_GPIO_UNUSED,
         },
     };
-    ESP_RETURN_ON_ERROR(bsp_audio_init(&i2s), TAG, "I2S");
-    s_spk = bsp_audio_codec_speaker_init();
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(tx, &i2s), TAG, "I2S 24 kHz mono");
+
+    audio_codec_i2s_cfg_t data_cfg = { .port = CONFIG_BSP_I2S_NUM, .tx_handle = tx };
+    const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&data_cfg);
+    audio_codec_i2c_cfg_t ctrl_cfg = {
+        .port = BSP_I2C_NUM,
+        .addr = ES8311_CODEC_DEFAULT_ADDR,
+        .bus_handle = bsp_i2c_get_handle(),
+    };
+    const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&ctrl_cfg);
+    const audio_codec_gpio_if_t *gpio_if = audio_codec_new_gpio();
+    ESP_RETURN_ON_FALSE(data_if && ctrl_if && gpio_if, ESP_ERR_NO_MEM, TAG, "codec interfaces");
+    es8311_codec_cfg_t es8311 = {
+        .ctrl_if = ctrl_if,
+        .gpio_if = gpio_if,
+        .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+        .pa_pin = BSP_POWER_AMP_IO,
+        .use_mclk = true,
+        .hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 },
+    };
+    const audio_codec_if_t *dac = es8311_codec_new(&es8311);
+    ESP_RETURN_ON_FALSE(dac, ESP_FAIL, TAG, "ES8311 not responding");
+    esp_codec_dev_cfg_t out = { .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = dac, .data_if = data_if };
+    s_spk = esp_codec_dev_new(&out);
     ESP_RETURN_ON_FALSE(s_spk, ESP_FAIL, TAG, "ES8311");
-    s_play = xQueueCreate(1, sizeof(play_t));
-    ESP_RETURN_ON_FALSE(s_play, ESP_ERR_NO_MEM, TAG, "queue");
+
+    s_cmds = xQueueCreate(4, sizeof(cmd_t));
+    ESP_RETURN_ON_FALSE(s_cmds, ESP_ERR_NO_MEM, TAG, "queue");
     ESP_RETURN_ON_FALSE(xTaskCreate(task, "sc_player", 4096, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
     return ESP_OK;
 }
 
 void sc_player_play_tone(uint32_t hz, uint32_t ms)
 {
-    const play_t p = { .hz = hz, .ms = ms };
-    xQueueOverwrite(s_play, &p);
+    const cmd_t c = { .hz = hz, .ms = ms };
+    xQueueSend(s_cmds, &c, 0);
 }
 
 void sc_player_fade_out(uint32_t ms)
@@ -186,5 +218,7 @@ void sc_player_fade_out(uint32_t ms)
 
 void sc_player_stop(void)
 {
-    atomic_store(&s_stop, true);
+    atomic_store(&s_stop, true);   /* ends a tone that's playing (a short ramp) */
+    const cmd_t c = { .stop = true };
+    xQueueSend(s_cmds, &c, 0);     /* then the codec closes: amp off, I2S off */
 }
