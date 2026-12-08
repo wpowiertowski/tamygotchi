@@ -62,8 +62,12 @@ menu "sleepcast"
         default 700
 
     config SC_GLYPH_MS
-        int "How long the dim glyph shows after a press (ms)"
-        range 1000 30000
-        default 5000
+        int "How long the moon glows after a press or a touch (ms)"
+        range 1000 600000
+        default 60000
+        help
+            The owner's choice (2026-12-07): a minute. Each press or touch
+            starts it again. The CPU stays at its idle clock while the moon
+            only glows (the glow is the panel's brightness).
 
 endmenu

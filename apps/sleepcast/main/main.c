@@ -78,6 +78,7 @@ static void step(sc_event_t ev)
                  act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "");
     }
     if (act & SC_ACT_GLYPH_ON) {
+        sc_power_awake(true);   /* drawing the moon wants the full clock */
         sc_ui_glyph(s_state.glyph_count);
     }
     if (act & SC_ACT_PLAY) {
@@ -194,11 +195,12 @@ void app_main(void)
         step(SC_EV_TICK);
         sc_ui_tick(now_ms());
 
-        /* Idle and dark, buttons up: let the CPU drop and sleep until a
-         * button, a touch, the player or the console wakes us. Otherwise
-         * full speed, polling the buttons and timing the state machine. */
+        /* Full speed only while a story (or the tone) is on. With the moon
+         * only glowing, the CPU stays at its idle clock but polls every
+         * 10 ms. Idle and dark, buttons up: it sleeps until a button, a
+         * touch, the player or the console wakes it. */
         bool idle = s_state.mode == SC_IDLE && !s_state.glyph && !sc_ui_busy() && sc_board_buttons_up();
-        sc_power_awake(!idle);
+        sc_power_awake(s_state.mode != SC_IDLE);
         if (idle) {
             sc_board_arm_wake();
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
