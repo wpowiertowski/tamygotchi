@@ -127,9 +127,11 @@ static void command(sc_cmd_t cmd)
     case SC_CMD_LIST:
         for (int i = 0; i < sc_store_count(); i++) {
             const sc_story_t *st = sc_store_get(i);
-            printf("  %d  %u:%02u  %s\n", i + 1, (unsigned)(st->ms / 60000), (unsigned)(st->ms / 1000 % 60), st->title);
+            printf("  %d %c %u:%02u  %s\n", i + 1, sc_store_played(i) ? '*' : ' ', (unsigned)(st->ms / 60000),
+                   (unsigned)(st->ms / 1000 % 60), st->title);
         }
-        snprintf(detail, sizeof(detail), "%d stories", sc_store_count());
+        snprintf(detail, sizeof(detail), "%d stories, %d played this round (*)", sc_store_count(),
+                 sc_store_round_played());
         sc_console_answer("list", ESP_OK, detail);
         break;
     case SC_CMD_FLASHTEST: {

@@ -11,7 +11,7 @@ sc_test() {
     for t in "$app_dir"/tests/*_test.c; do
         name=$(basename "$t" .c)
         cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I "$app_dir/main" "$t" "$app_dir/main/sc_state.c" "$app_dir/main/sc_moon.c" -lm -o "$out/$name"
+            -I "$app_dir/main" "$t" "$app_dir/main/sc_state.c" "$app_dir/main/sc_moon.c" "$app_dir/main/sc_pick.c" -lm -o "$out/$name"
         "$out/$name"
     done
 }

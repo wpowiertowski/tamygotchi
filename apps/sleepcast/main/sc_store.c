@@ -13,6 +13,9 @@
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_random.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "sc_pick.h"
 
 static const char *TAG = "sc_store";
 
@@ -21,10 +24,79 @@ static const char *TAG = "sc_store";
 #define LABEL "stories"
 #define BASE "/stories"
 #define MANIFEST_MAX 16384
+#define NVS_NS "sleepcast"
+
+_Static_assert(SC_STORE_MAX <= SC_BAG_MAX, "a story is a bit in the bag");
 
 static sc_story_t s_stories[SC_STORE_MAX];
 static int s_count;
-static int s_last = -1;
+static sc_bag_t s_bag;      /* the round so far (sc_pick.h) */
+static uint32_t s_set_id;   /* which stories the bag is for */
+static nvs_handle_t s_nvs;  /* 0: no NVS, the bag lasts until a reboot */
+
+/* The stories as written (files and lengths): a new set starts a new round. */
+static uint32_t set_id(void)
+{
+    uint32_t h = 2166136261u;   /* FNV-1a */
+    for (int i = 0; i < s_count; i++) {
+        for (const char *c = s_stories[i].path; *c; c++) {
+            h = (h ^ (uint8_t)*c) * 16777619u;
+        }
+        for (int k = 0; k < 4; k++) {
+            h = (h ^ (uint8_t)(s_stories[i].ms >> (8 * k))) * 16777619u;
+        }
+    }
+    return h;
+}
+
+/* The bag from NVS, if it's for these stories. NVS is never erased here: if
+ * it won't open, the bag lasts until a reboot. */
+static void bag_load(void)
+{
+    sc_bag_init(&s_bag);
+    s_set_id = set_id();
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_OK) {
+        err = nvs_open(NVS_NS, NVS_READWRITE, &s_nvs);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "NVS (%s): the round starts again at each boot", esp_err_to_name(err));
+        s_nvs = 0;
+        return;
+    }
+    uint32_t id = 0, played = 0;
+    int32_t last = -1;
+    if (nvs_get_u32(s_nvs, "bag_id", &id) == ESP_OK && id == s_set_id &&
+        nvs_get_u32(s_nvs, "bag_played", &played) == ESP_OK && nvs_get_i32(s_nvs, "bag_last", &last) == ESP_OK) {
+        s_bag.played = played;
+        s_bag.last = last;
+    }
+}
+
+static void bag_save(void)
+{
+    if (!s_nvs) {
+        return;
+    }
+    esp_err_t err = nvs_set_u32(s_nvs, "bag_id", s_set_id);
+    if (err == ESP_OK) {
+        err = nvs_set_u32(s_nvs, "bag_played", s_bag.played);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_i32(s_nvs, "bag_last", s_bag.last);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(s_nvs);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "saving the round: %s", esp_err_to_name(err));
+    }
+}
+
+static uint32_t rnd(void)
+{
+    return esp_random();
+}
 
 /* stories.json: {"version":1,"rate":24000,"kbps":32,"stories":[{"file","title","ms","bytes"}]} */
 static esp_err_t read_manifest(void)
@@ -89,12 +161,14 @@ esp_err_t sc_store_init(void)
         return ESP_ERR_NOT_FOUND;
     }
     err = read_manifest();
+    bag_load();
     size_t total = 0, used = 0;
     esp_littlefs_info(LABEL, &total, &used);
-    ESP_LOGI(TAG, "%d stories, %u of %u KB", s_count, (unsigned)(used / 1024), (unsigned)(total / 1024));
+    ESP_LOGI(TAG, "%d stories, %u of %u KB; %d played this round", s_count, (unsigned)(used / 1024),
+             (unsigned)(total / 1024), sc_bag_played(&s_bag, s_count));
     for (int i = 0; i < s_count; i++) {
-        ESP_LOGI(TAG, "  %d: %s, %u:%02u", i + 1, s_stories[i].title, (unsigned)(s_stories[i].ms / 60000),
-                 (unsigned)(s_stories[i].ms / 1000 % 60));
+        ESP_LOGI(TAG, "  %d: %s, %u:%02u%s", i + 1, s_stories[i].title, (unsigned)(s_stories[i].ms / 60000),
+                 (unsigned)(s_stories[i].ms / 1000 % 60), sc_store_played(i) ? " (played)" : "");
     }
     return err;
 }
@@ -111,21 +185,21 @@ const sc_story_t *sc_store_get(int i)
 
 int sc_store_pick(void)
 {
-    if (s_count == 0) {
-        return -1;
+    int i = sc_bag_pick(&s_bag, s_count, rnd);
+    if (i >= 0) {
+        bag_save();
     }
-    int i;
-    if (s_count == 1) {
-        i = 0;
-    } else if (s_last < 0) {
-        i = (int)(esp_random() % (uint32_t)s_count);
-    } else {
-        /* Any but the last: one of the other count-1, shifted past it. */
-        i = (int)(esp_random() % (uint32_t)(s_count - 1));
-        i += i >= s_last;
-    }
-    s_last = i;
     return i;
+}
+
+bool sc_store_played(int i)
+{
+    return i >= 0 && i < s_count && (s_bag.played & (1u << i));
+}
+
+int sc_store_round_played(void)
+{
+    return sc_bag_played(&s_bag, s_count);
 }
 
 static uint8_t pattern(uint32_t addr, size_t i)

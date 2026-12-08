@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,9 +28,15 @@ esp_err_t sc_store_init(void);
 int sc_store_count(void);
 const sc_story_t *sc_store_get(int i);
 
-/* One at random, not the one picked last time (when there's more than one);
- * -1 if there are none. */
+/* The next story of the round: each round plays every story once, in a
+ * random order, and doesn't start with the one that ended the last
+ * (sc_pick.h). The round is kept in NVS, so it survives a power cut; writing
+ * new stories starts a new one. -1 if there are none. */
 int sc_store_pick(void);
+
+/* Story i played this round; how many have. */
+bool sc_store_played(int i);
+int sc_store_round_played(void);
 
 /* S2: erase, write, read back and verify a pattern in the first sector of
  * `stories`, the first at 16 MB or above, a middle one and the last, leaving

@@ -12,7 +12,7 @@ Status (2026-12-07): S0 to S4 done; S5 (the owner listens; volume) next.
 |---|---|
 | R1 | One action starts a story: a press of the bottom button (BOOT). A second press stops it. Tapping the screen while idle also starts a story; owner to confirm; a build option (`CONFIG_SC_TAP_TO_PLAY`, default y). **Changed 2026-12-07 (owner):** BOOT or a tap wakes and plays; the top button (PWR) stops. While a story plays, BOOT or a tap only brings the moon back |
 | R2 | Exactly one story per start, then silence and a dark screen. No chaining |
-| R3 | Each start plays the next story in the parent's playlist, wrapping round. The position survives power loss. **Changed 2026-12-07 (owner):** each start plays a story at random, never the one played last (when there's more than one). Nothing to persist |
+| R3 | Each start plays the next story in the parent's playlist, wrapping round. The position survives power loss. **Changed 2026-12-07 (owner):** each start plays a story at random, never the one played last (when there's more than one). Nothing to persist. **Changed 2026-12-08 (owner):** random without repeats until every story has played (a shuffle bag); the round survives power loss |
 | R4 | Quiet by design: a parent-set volume ceiling enforced in firmware; fade in over about 2 s, fade out over about 3 s on stop and at the end; no pop when the amp switches |
 | R5 | Dark by design: black screen; after a press, one dim warm (amber or red) glyph for about 5 s, then the panel off while playing. No white or blue anywhere. Move the glyph a few pixels each time against burn-in |
 | R6 | Offline: stories live on the device. No Wi-Fi or Bluetooth is started in v1 |
@@ -61,6 +61,7 @@ Status (2026-12-07): S0 to S4 done; S5 (the owner listens; volume) next.
 | **Power, 2026-12-07** (owner: the board ran hot; "drop the frequency to 24 MHz") | `sc_power`: the CPU at 240 MHz only while the glyph shows or audio plays (a `CPU_FREQ_MAX` lock), otherwise `CONFIG_SC_CPU_MIN_MHZ` = **20 MHz** with automatic light sleep. LVGL's task and tick paused while dark. I2S output-only and enabled only while playing (the BSP's `bsp_audio_init()` left input and output running for good, holding a power lock). Buttons and the touch line wake it (level interrupts, one-shot, also light-sleep wake sources); the main loop sleeps on a task notification while idle and dark. The console keeps it out of light sleep while a computer is on USB (`CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION`) | 24 MHz isn't a frequency the ESP32-S3 has: 240, 160 or 80 MHz from the PLL, or the 40 MHz crystal divided by a whole number (40, 20, 13, 10); 20 is the nearest. Before: LVGL rendered a black screen at about 12 % of a core and the CPU never slowed; idle die temperature 44 to 47 °C. After: 20 MHz 80 % of the time since boot, LVGL paused, I2S's lock held only during the tone; idle die temperature 31 °C [V] |
 | **Buttons, 2026-12-07** (owner: "use one of the two buttons as the stop button and the other button along with the screen tap can be wake + play") | BOOT (bottom) and a tap: wake and play a story when idle; while one plays or fades, only the moon. PWR (top): stop, a 3 s fade; nothing when idle. The state machine's press became two events, `play` and `stop` | BOOT is the easy one to find in the dark; PWR is the PMU's power key, so it only ever stops, and switching off needs a 10 s hold |
 | **Random stories, 2026-12-07** (owner: "pick one at random when the device is woken up from idle") | `sc_store_pick()`: `esp_random()` over the stories, skipping the one picked last when there's more than one. Replaces R3's playlist; no position in NVS | The owner's call. With 4 to 6 stories, no story twice in a row |
+| **A shuffle bag, 2026-12-08** (owner: "random without repeats until all stories played") | `sc_pick.c` (plain C, `tests/pick_test.c`): each round plays every story once in a random order; a new round never starts with the story that ended the last one (with two stories they simply alternate). A story counts as played when it's picked, even if stopped early. The round (a bit per story, the last one) is kept in NVS, namespace `sleepcast`, with a hash of the stories' files and lengths, so a power cut keeps the round and writing new stories starts a fresh one. NVS is opened by `sc_store`; if it won't open, the round lasts until a reboot (never erased) | Replaces 2026-12-07's "any but the last", which could play one story often and another rarely. Verified on the board: 4, 2, 3, a reset, 1, 5; the next round started 1, 4 [V] |
 | **Stories on the device, 2026-12-07** | `tools/lab sleepcast stories DIR`: every audio file in DIR (anything ffmpeg reads) → MP3 mono 24 kHz CBR, 32 kbps (24, then 16 if they don't fit), `loudnorm` to **−16 LUFS**, −1.5 dBTP, no tags or Xing header → `stories.json` (file, title from the file name, length) → a LittleFS image (`littlefs-python` 0.19.2, LittleFS 2.11, as `joltwallet/littlefs` 1.23.4) only as many blocks as the stories need → written at 0x410000 by esptool, only onto a board that holds sleepcast. The device mounts it read-only (never formats it) and takes its size from the superblock [V]. The player decodes with `esp_audio_codec` 2.7's simple MP3 decoder; fades are software gain, the ceiling the codec's volume; "story end" goes out when 3 s are left by the manifest's length | −16 instead of −23 LUFS: speech at −23 would be about 7 dB quieter than the S1 tone the owner found "very quiet". A whole-partition image is 29 MB of mostly erased blocks to erase and write; five test stories make 82 blocks, written in 1.5 s [V]. Other decoders and all encoders are left out of the image (`sdkconfig.defaults`) |
 | State machine | `sc_state.c`: events in (press, tap, started, story end, error, tick), actions out (glyph, next story, play, fade out, stop, panel off); it touches no hardware. WAKE waits for the player to confirm the start; the player sends "story end" when a fade's length is left, so the end fades too; a press during a fade only shows the glyph; errors go to IDLE and nothing restarts | Host-testable (R2, R4, R5 timing); the hardware modules stay thin |
 
@@ -89,16 +90,17 @@ apps/sleepcast/
 │   ├── sc_board.c/.h       # BOOT/PWR debounce, amp enable, PMU rails      (S1)
 │   ├── sc_ui.c/.h          # black screen, dim glyph, panel on and off     (S1)
 │   ├── sc_player.c/.h      # file → decoder → gain and fade → codec        (S4)
-│   ├── sc_store.c/.h       # LittleFS (read-only), stories.json, random pick (S3)
+│   ├── sc_store.c/.h       # LittleFS (read-only), stories.json, the round in NVS (S3)
+│   ├── sc_pick.c/.h        # the shuffle bag: plain C, host-tested
 │   └── sc_console.c/.h     # parent commands over USB serial               (S5)
-├── tests/                  # host tests: the state machine, the moon
+├── tests/                  # host tests: the state machine, the moon, the shuffle bag
 └── tools/pack_stories.py   # any audio → MP3 → stories.json → LittleFS image (S3)
 ```
 
 ## State machine
 
 ```
-IDLE ──play (BOOT)/tap──► WAKE (moon on, a story at random) ──started──► PLAYING
+IDLE ──play (BOOT)/tap──► WAKE (moon on, the round's next story) ──started──► PLAYING
 WAKE, PLAYING ──stop (PWR)──► FADE_OUT (3 s) ──► IDLE
 PLAYING ──3 s of story left──► FADE_OUT ──► IDLE
 WAKE, PLAYING, FADE_OUT ──play/tap──► the moon again, nothing else
@@ -111,7 +113,7 @@ The moon glows `CONFIG_SC_GLYPH_MS` after the last play or tap, then the panel g
 
 Lines like Muse's `>sdk_token=` handshake, so they're easy to send from a script: `>list`, `>status`, `>next=<n>`, `>vol_max=<0-100>`, `>play`, `>stop`, each answered with `@<cmd> ok` or `@<cmd> error <why>`.
 
-Now (2026-12-07): `>play` (as BOOT), `>stop` (as PWR), `>list`, `>status`, and bring-up's `>flashtest` (refused while stories are mounted: it erases sectors), `>power`, `>cpu`, `>pm`. S1's `>tone` went: with no stories on the board, play gives the tone. `>vol_max=` is S5; `>next=` went with R3.
+Now (2026-12-07): `>play` (as BOOT), `>stop` (as PWR), `>list` (with `*` on those played this round, from 2026-12-08), `>status`, and bring-up's `>flashtest` (refused while stories are mounted: it erases sectors), `>power`, `>cpu`, `>pm`. S1's `>tone` went: with no stories on the board, play gives the tone. `>vol_max=` is S5; `>next=` went with R3.
 
 ## Milestones
 
