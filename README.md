@@ -22,7 +22,7 @@ How apps are laid out, and how to add one: [`apps/README.md`](apps/README.md).
 tools/lab setup idf          # once: brew tools, .venv, ESP-IDF v6.0.3 in ~/Developer/esp, each app's setup
 tools/lab list               # the apps
 tools/lab muse build         # build an app
-tools/lab muse flash         # flash it (replaces whatever app is on the board)
+tools/lab muse flash         # flash it; switching from another app needs --wipe (erases the board)
 tools/lab new myapp          # a new ESP-IDF app from apps/_template; then tools/lab myapp build
 ```
 
@@ -32,8 +32,8 @@ tools/lab new myapp          # a new ESP-IDF app from apps/_template; then tools
 
 ## Rules that keep the board safe
 
-- Never erase the flash (`idf.py erase-flash`, `esptool erase_flash`) without the owner's OK: it wipes the Muse SDK token, its pairing and all lab data.
-- Every app keeps the shared NVS and the flash map in [`docs/FLASH_MAP.md`](docs/FLASH_MAP.md).
+- Each app owns the whole flash ([`docs/FLASH_MAP.md`](docs/FLASH_MAP.md)): switching the board to another app erases it first (`tools/lab <app> flash --wipe`), so nothing of the last app stays. Ask the owner before a wipe: for Muse it means sending the SDK token and pairing again.
+- Never erase the flash any other way (`idf.py erase-flash`, `esptool erase-flash`) without the owner's OK.
 - Never pass, print or commit an SDK token (`mgst_…`); `tools/lab` refuses one as an argument.
 
 Working on the repo, as a person or an agent: [`AGENTS.md`](AGENTS.md).

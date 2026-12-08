@@ -1,9 +1,7 @@
 # Name,   Type, SubType, Offset,   Size,     Flags
-# The lab's base rows (docs/FLASH_MAP.md). The table itself is at 0x10000
-# (CONFIG_PARTITION_TABLE_OFFSET). nvs is Muse's, kept as is: it holds the
-# Muse SDK token, pairing and Wi-Fi, and this app's own namespaces.
-# 0x1D000-0x20000 is left alone (Muse's otadata and phy_init).
-# The app owns 0x20000-0x1000000. Above 16 MB is the lab's shared data area:
-# carve named partitions there, never flashed with the app.
-nvs,      data, nvs,     0x11000,  0xC000,
-factory,  app,  factory, 0x20000,  0xFE0000,
+# This app's own layout: each app owns the whole flash (docs/FLASH_MAP.md), so
+# ESP-IDF's usual places: the table at 0x8000, nvs after it, the app at 0x10000.
+# Carve data partitions after the app as the app needs them, never flashed
+# with it.
+nvs,      data, nvs,     0x9000,   0x6000,
+factory,  app,  factory, 0x10000,  4M,

@@ -11,7 +11,7 @@ Tamygotchi: a lab of single-purpose firmware apps for the Waveshare ESP32-S3-Tou
 | `apps/muse/` | the Muse app, an overlay on the Muse Gadget SDK: patches, Tamy's avatar, sdkconfig overlays, its tools |
 | `components/` | ESP-IDF components shared by apps, only once a second app needs them |
 | `docs/KNOWLEDGE_BASE.md` | facts about the board, shared by every app |
-| `docs/FLASH_MAP.md` | the flash contract every app keeps |
+| `docs/FLASH_MAP.md` | the flash contract: each app owns the whole flash; switching wipes |
 | `tools/` | the lab: `lab` (the entry point), `env.sh`, `lib/idf_app.sh`, `serial_log.py` |
 | `third_party/muse-gadget-sdk/` | the Muse SDK submodule, pinned; changed only through `apps/muse/patches/` |
 | `build/` | everything generated (ignored) |
@@ -46,9 +46,8 @@ Toolchains live under `~/Developer` (ESP-IDF in `~/Developer/esp/esp-idf-v6`, to
 ## Safety
 
 - **Never print, store or commit an SDK token** (`mgst_…`). Send it only through `tools/lab muse token`, which prompts; `tools/lab` refuses one as an argument. Logs go through `tools/serial_log.py`, which redacts tokens and Wi-Fi names; raw logs stay in `build/logs/`.
-- **Flashing** replaces whatever app is on the board: ask the owner first.
-- **Never erase the flash** (`idf.py erase-flash`, `esptool erase_flash`, `nvs_flash_erase()` on an error) without the owner's OK: it wipes the Muse token, pairing and all lab data.
-- **Keep the flash map** (`docs/FLASH_MAP.md`): table at 0x10000, shared `nvs` at 0x11000 with your own namespaces, 0x1D000 to 0x20000 left alone, shared data above 16 MB only as listed there.
+- **Flashing** goes through `tools/lab <app> flash`, after asking the owner. Each app owns the whole flash (`docs/FLASH_MAP.md`): flashing the same app keeps its data; switching to another app is refused unless `--wipe`, which erases the whole chip first (for Muse: its token, pairing and Wi-Fi go). Ask before every `--wipe`.
+- **Never erase the flash any other way** (`idf.py erase-flash`, `esptool erase-flash`, `nvs_flash_erase()` on an error) without the owner's OK.
 - Don't change the Muse SDK's pin, force-push, or rename the repo without asking.
 
 ## Changes

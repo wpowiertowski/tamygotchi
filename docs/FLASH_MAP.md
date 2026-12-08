@@ -1,52 +1,38 @@
 # The lab's flash map
 
-The lab's apps take turns on one board by being flashed over each other: each flash replaces the bootloader, the partition table and the app. This contract keeps what has to survive those switches intact: the Muse SDK token, its pairing and Wi-Fi settings (all in NVS), and the lab's shared data.
+**Each app owns the whole flash.** The board holds one app at a time, and nothing of another app stays on it: switching to a different app erases all 32 MB first. Decided by the owner on 2026-12-07 (below, history).
 
 Board: Waveshare ESP32-S3-Touch-AMOLED-1.75C, 32 MB quad flash (`docs/KNOWLEDGE_BASE.md`). Status tags as there: [V] verified against a primary source, [S] secondary, [A] assumption.
 
-## What Muse uses [V]
-
-From `esp32/sdkconfig.defaults` (`CONFIG_PARTITION_TABLE_OFFSET=0x10000`) and `esp32/partitions_muse.csv` at the pinned SDK commit `440e06f`; the 1.75C profile builds with that table.
-
-| Name | Type | SubType | Offset | Size | End |
-|---|---|---|---|---|---|
-| (bootloader) | | | 0x0 | up to 0x10000 | 0x10000 |
-| (partition table) | | | 0x10000 | 0x1000 | 0x11000 |
-| `nvs` | data | nvs | 0x11000 | 0xC000 | 0x1D000 |
-| `otadata` | data | ota | 0x1D000 | 0x2000 | 0x1F000 |
-| `phy_init` | data | phy | 0x1F000 | 0x1000 | 0x20000 |
-| `ota_0` | app | ota_0 | 0x20000 | 4 MB | 0x420000 |
-| `ota_1` | app | ota_1 | 0x420000 | 4 MB | 0x820000 |
-| `prod_data` | data | 0x40 | 0x820000 | 0x1000 | 0x821000 |
-| `prod_bak` | data | 0x41 | 0x821000 | 0x1000 | 0x822000 |
-| `apps` | data | littlefs | 0x830000 | 2 MB | 0xA30000 |
-| `files` | data | littlefs | 0xA30000 | 4 MB | 0xE30000 |
-| `mg_queue` | data | 0x4D | 0xE30000 | 0x1D0000 | **0x1000000** |
-
-**The upper 16 MB (0x1000000 to 0x2000000) is unused by Muse.**
-
-NVS namespaces the Muse SDK opens at `440e06f` [V], not necessarily all: `muse`, `muse_battery`, `muse_bench`, `muse_boot`, `muse_clock`, `muse_f2`, `muse_spk`, `mg`, `mg_face`, `mg_smp`, `nimble_bond`, `epd154g`; Link (pairing, the SDK token, Wi-Fi credentials) and ESP-IDF's own Wi-Fi and PHY storage live in the same partition.
-
 ## Rules for every lab app
 
-1. `CONFIG_PARTITION_TABLE_OFFSET=0x10000`.
-2. `nvs` at 0x11000, size 0xC000, the same as Muse. Each app uses its own NVS namespaces, named after the app (15 characters at most: `<app>` or `<app>_<what>`). Never open Muse's namespaces (`muse*`, `mg*`, `nimble_bond` and the others above, nor Link's). Never erase NVS automatically: no `nvs_flash_erase()` on an init error (`ESP_ERR_NVS_NO_FREE_PAGES`, `ESP_ERR_NVS_NEW_VERSION_FOUND`); log the error and stop instead.
-3. Leave 0x1D000 to 0x20000 alone: that's Muse's `otadata` and `phy_init`. An app that needs `phy_init` lists it at Muse's offset, 0x1F000, size 0x1000.
-4. 0x20000 to 0x1000000 belongs to whichever app is flashed: its app partition(s) and any private data.
-5. 0x1000000 to 0x2000000, the upper 16 MB, is the lab's shared data area. Apps carve named partitions there, listed in the table below. Reading and writing above 16 MB is [A] until tested (32-bit flash addressing on the S3, `docs/KNOWLEDGE_BASE.md` §5.1); brief 2 (sleepcast) tests it.
-6. Data partitions are never flashed together with an app (no `FLASH_IN_PROJECT`). Each app has its own explicit command to write its data.
-7. Never run `idf.py erase-flash` or `esptool erase_flash` without the owner's OK: it wipes the Muse token, the pairing and all lab data.
+1. **Its own partition table.** Nothing has to line up with another app. New apps start from `apps/_template`: ESP-IDF's usual places, the table at 0x8000, `nvs` at 0x9000 (0x6000), the app at 0x10000.
+2. **Switching wipes.** `tools/lab <app> flash` reads which app the board holds (the project name in its image, `tools/board_app.py`). The same app is flashed over and keeps its data. A different app is refused unless the flash is given `--wipe`, which erases the whole chip first. Ask the owner before `--wipe`: it deletes the other app's data for good (for Muse: its SDK token, pairing and Wi-Fi).
+3. **`--wipe` always erases**, whatever the board holds: use it to clean a board too.
+4. **Data partitions are never flashed with the app** (no `FLASH_IN_PROJECT`). Each app has its own explicit command to write its data, and flashing the app again keeps it.
+5. **NVS**: an app uses its own namespaces, named after it (15 characters at most). Never erase NVS automatically: no `nvs_flash_erase()` on an init error; log it and stop.
+6. **After changing `sdkconfig.defaults`** (the table's offset, for example), `tools/lab <app> clean` first: ESP-IDF only fills options that `build/<app>/sdkconfig` doesn't have yet.
+7. Never erase the flash in any other way (`idf.py erase-flash`, `esptool erase-flash`) without the owner's OK.
 
-The template's table (`apps/_template/partitions.csv`) is the base: `nvs` as above and one `factory` app from 0x20000 to 0x1000000.
+## Facts the rules rest on
 
-## The shared data area (0x1000000 to 0x2000000)
+- Flash above 16 MB reads and writes correctly on this board with ESP-IDF v6.0.3: erase, write, read back of sectors at 0x1000000, 0x1208000 and 0x1FFF000, with the sectors 16 MB below unchanged (addresses don't wrap) [V] (sleepcast S2, 2026-12-07).
+- A board with a `factory` app and no `otadata` partition boots `factory`, even with another app's `otadata` left in flash [V] (sleepcast S1, before the first wipe).
+- A board that was never wiped can hold stale partition tables: this one had the vendor's factory table at 0x8000 under Muse's at 0x10000. `tools/board_app.py` takes the table whose app is a valid image [V].
+- The PMU (AXP2101) keeps its rail settings across flashes and wipes; only removing power resets them [V: sleepcast read the rails Muse had set after the wipe].
 
-| Name | Offset | Size | Owner | Status |
+## The apps' layouts
+
+| App | Table | NVS | App | Data |
 |---|---|---|---|---|
-| `stories` | 0x1000000 | 16 MB | sleepcast (LittleFS, written by `tools/lab sleepcast stories`) | planned; brief 2's S2 tests reading and writing up here first |
+| `muse` | 0x10000 | 0x11000, 0xC000 | `ota_0` 0x20000 and `ota_1` 0x420000, 4 MB each | `otadata` 0x1D000, `phy_init` 0x1F000, `prod_data`/`prod_bak` 0x820000, `apps` 0x830000 (2 MB), `files` 0xA30000 (4 MB), `mg_queue` 0xE30000 to 16 MB; the upper 16 MB unused (`esp32/partitions_muse.csv` at `440e06f`) [V] |
+| `sleepcast` | 0x8000 | 0x9000, 0x6000 | `factory` 0x10000, 4 MB | `stories` 0x410000 to 0x2000000 (28 MB, LittleFS) |
+| `_template` | 0x8000 | 0x9000, 0x6000 | `factory` 0x10000, 4 MB | none |
 
-## Switching apps
+## Switching to Muse
 
-- Flashing an app writes the bootloader at 0x0, its table at 0x10000 and its app at 0x20000; NVS and the upper 16 MB stay as they were. Flashing Muse back writes Muse's table, its `ota_data_initial.bin` at 0x1D000 (so it boots `ota_0`) and the app.
-- Whether Muse comes back still paired, with its token, after another app has been flashed is [A] until brief 2 tests it. It should, as long as the other app kept to rules 1 to 3.
-- An app that starts Wi-Fi with ESP-IDF's defaults stores its station config in NVS (`nvs.net80211`), which Muse's Wi-Fi also uses: whether that disturbs Muse's reconnect is [A]. Until it's tested, such an app sets `CONFIG_ESP_WIFI_NVS_ENABLED=n`.
+Muse after another app starts from an erased board: send its SDK token (`tools/lab muse token`) and pair it in the Muse app again. Writing back a saved copy of Muse's NVS partition (0x11000, 0xC000) restores its token, pairing and Wi-Fi instead; such a copy holds the token: keep it outside the repo, never print or share it.
+
+## History
+
+Until 2026-12-07 the contract was the opposite: apps kept Muse's NVS (at 0x11000) and its `otadata` and `phy_init` (0x1D000 to 0x20000) intact, so Muse came back paired, and the upper 16 MB was a shared data area. The owner replaced it: when sleepcast is on the board there should be nothing of Muse on it.

@@ -6,7 +6,7 @@ The smallest ESP-IDF app for the Waveshare ESP32-S3-Touch-AMOLED-1.75C: the BSP 
 
 ```sh
 tools/lab _template build
-tools/lab _template flash          # replaces whatever app is on the board
+tools/lab _template flash          # switching from another app needs --wipe (erases the board)
 tools/lab _template monitor        # Ctrl-] quits
 ```
 
@@ -14,7 +14,9 @@ Build output, and the `sdkconfig` generated from `sdkconfig.defaults`, go to `bu
 
 ## Flash and NVS
 
-The partition table follows the lab's flash contract (docs/FLASH_MAP.md): the table at 0x10000, `nvs` at 0x11000 shared with Muse (which keeps its SDK token, pairing and Wi-Fi there), this app from 0x20000 to 16 MB. If the app needs NVS, use a namespace named after the app, and never erase on an init error:
+The app owns the whole flash (docs/FLASH_MAP.md): `partitions.csv` puts the table at 0x8000, `nvs` at 0x9000 and the app at 0x10000; add data partitions after the app, written by a command of their own, never with the app. Flashing the same app again keeps its data; switching the board to it from another app erases everything first (`flash --wipe`). After changing `sdkconfig.defaults`, run `tools/lab _template clean` first (ESP-IDF only fills options the generated `sdkconfig` doesn't have yet).
+
+If the app needs NVS, use a namespace named after the app, and never erase on an init error:
 
 ```c
 esp_err_t err = nvs_flash_init();
@@ -26,7 +28,7 @@ if (err != ESP_OK) {
 
 ## Panel gotchas
 
-From docs/KNOWLEDGE_BASE.md §7 and the Muse SDK's board driver:
+From docs/KNOWLEDGE_BASE.md §7 and the BSP:
 
 - The CO5300 needs even-aligned update windows: start and end columns and rows on even pixels [V]. LVGL through the BSP handles it; a custom flush must round its areas.
 - The visible area starts at column 6; the BSP's panel init sets the gap. A custom panel driver must call `esp_lcd_panel_set_gap(panel, 6, 0)` [S].

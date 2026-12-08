@@ -23,15 +23,18 @@ idf_app_usage() {
 tools/lab $APP_NAME <command>    ($APP_DESC)
 
   build              build/$APP_NAME/ (sdkconfig there too)
-  flash   [port]     the bootloader, partition table and app; port found when left out
+  flash   [port] [--wipe]
+                     the bootloader, partition table and app; port found when left out.
+                     --wipe erases the whole flash first; switching from another app
+                     needs it (each app owns the flash: docs/FLASH_MAP.md)
   monitor [port]     idf.py monitor (Ctrl-] quits)
   menuconfig         edits build/$APP_NAME/sdkconfig; copy what to keep into sdkconfig.defaults
   size               idf.py size
   clean              removes build/$APP_NAME/
   setup              nothing to set up (tools/lab setup runs it for every app)
 
-Flashing replaces whatever app is on the board. Never erase the flash without
-the owner's OK: it holds the Muse SDK token and pairing (docs/FLASH_MAP.md).
+Flashing over the same app keeps its data (NVS, its data partitions). Switching
+from another app wipes the board: ask the owner first.
 EOF
 }
 
@@ -53,7 +56,15 @@ idf_app_main() {
         help|-h|--help) idf_app_usage ;;
         setup) ;;
         build) idf build ;;
-        flash) idf ${1:+-p "$1"} flash ;;
+        flash)
+            local port='' wipe=0 a
+            for a in "$@"; do
+                case $a in --wipe) wipe=1 ;; *) port=$a ;; esac
+            done
+            port=$(board_port "$port")
+            lab_switch_guard "$port" "${APP_PROJECT:-$APP_NAME}" "$wipe"
+            idf -p "$port" flash
+            ;;
         monitor) idf ${1:+-p "$1"} monitor ;;
         menuconfig) idf menuconfig ;;
         size) idf size ;;
