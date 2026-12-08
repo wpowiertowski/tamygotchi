@@ -1,36 +1,38 @@
 # tamygotchi
 
-A Tamagotchi-style Muse companion for the Waveshare ESP32-S3-Touch-AMOLED-1.75C, built as an overlay on Meta's [Muse Gadget SDK](https://gadgets.muse.ai).
+A lab of single-purpose firmware apps for one board: the Waveshare ESP32-S3-Touch-AMOLED-1.75C. Each app is the only thing on the board while it's flashed: there's no launcher, and switching apps means flashing another one. Apps run on ESP-IDF with as little else as they need.
 
-- Design: [`docs/MUSE_WIDGET_DESIGN.md`](docs/MUSE_WIDGET_DESIGN.md)
-- Board notes: [`docs/KNOWLEDGE_BASE.md`](docs/KNOWLEDGE_BASE.md)
+## The board
 
-## Setup (once)
+ESP32-S3R8 (8 MB octal PSRAM), 32 MB flash, a 1.75" 466 × 466 round AMOLED (CO5300) with touch, two mics and a speaker, a PMIC and battery, an IMU, native USB. Details, pins and gotchas: [`docs/KNOWLEDGE_BASE.md`](docs/KNOWLEDGE_BASE.md). How apps share the flash without wiping each other's data: [`docs/FLASH_MAP.md`](docs/FLASH_MAP.md).
 
-```sh
-tools/setup.sh idf     # SDK submodule, brew tools, .venv, ESP-IDF v6.0.3 in ~/Developer/esp
-```
+## Apps
 
-Without `idf` you get everything except firmware builds (GIFs and the simulator work).
+| App | Kind | Status | What |
+|---|---|---|---|
+| [`muse`](apps/muse/README.md) | muse-overlay | M4 done on the board | Tamygotchi: a Muse companion with push-to-talk, an overlay on Meta's Muse Gadget SDK |
+| [`_template`](apps/_template/README.md) | idf | builds | The smallest ESP-IDF app for the board; `tools/lab new` copies it |
 
-Setup also makes `git submodule update` apply `tamy/patches/` to the SDK checkout (`tools/submodule-update.sh`), including when the pin moves. The patches stay local and are never committed to the submodule; `git status` hides them (`ignore = dirty`). To see them: `git -C third_party/muse-gadget-sdk diff`.
+How apps are laid out, and how to add one: [`apps/README.md`](apps/README.md).
 
-To change the SDK: edit it in `third_party/muse-gadget-sdk`, then `tools/save-patch.sh tamy/patches/NNNN-name.patch` saves your edits as that patch, on top of the earlier ones.
-
-## Day to day
+## Quick start
 
 ```sh
-tools/preview.sh               # strict compiles + Tamy's animations as GIFs in build/avatar-gifs
-tools/sim.sh run               # the production UI with Tamy, as the 1.75C (F1..F7 states, Space to talk)
-tools/sim.sh shots             # headless PNG of every face in build/sim-shots
-tools/build.sh build           # firmware for the 1.75C
-tools/build.sh flash           # finds the board on USB
-tools/build.sh token           # send your SDK token over serial (prompted, never stored here)
-tools/build.sh monitor         # serial log, decoded against the build
+tools/lab setup idf          # once: brew tools, .venv, ESP-IDF v6.0.3 in ~/Developer/esp, each app's setup
+tools/lab list               # the apps
+tools/lab muse build         # build an app
+tools/lab muse flash         # flash it (replaces whatever app is on the board)
+tools/lab new myapp          # a new ESP-IDF app from apps/_template; then tools/lab myapp build
 ```
 
-`TAMY_PROBE=1` on build, flash and monitor logs every Muse subscription event (milestone M2).
-`.venv/bin/python3 tools/serial_log.py /dev/cu.usbmodem1201 build/logs/name.log --hours 8` records the board's log to a file (token and network names removed), through resets; the `.key.log` beside it has the probe, activity and connection lines.
-`tools/build.sh stock build` builds the SDK as shipped, for comparison.
+`tools/lab <app> help` lists an app's commands. Without `idf`, setup leaves out firmware builds (Muse's GIFs and simulator still work).
 
-Get an SDK token at [gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens), then pair in the Muse app under Settings > Devices (Developer mode on).
+**After pulling the lab reorg, run `tools/lab setup` once.** Clones set up before it have a submodule update hook that names `tools/submodule-update.sh`, which moved to `apps/muse/tools/`; until setup rewrites it, `git submodule update` fails.
+
+## Rules that keep the board safe
+
+- Never erase the flash (`idf.py erase-flash`, `esptool erase_flash`) without the owner's OK: it wipes the Muse SDK token, its pairing and all lab data.
+- Every app keeps the shared NVS and the flash map in [`docs/FLASH_MAP.md`](docs/FLASH_MAP.md).
+- Never pass, print or commit an SDK token (`mgst_…`); `tools/lab` refuses one as an argument.
+
+Working on the repo, as a person or an agent: [`AGENTS.md`](AGENTS.md).
