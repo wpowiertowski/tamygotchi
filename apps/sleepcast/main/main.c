@@ -4,7 +4,8 @@
  *
  * The main loop polls the buttons every 10 ms, collects taps, the player's
  * events and console commands, steps the state machine (sc_state) with them,
- * and carries out its actions. S1: the "story" is a 2 s, 440 Hz test tone.
+ * and carries out its actions. BOOT or a tap: a story at random (a 2 s,
+ * 440 Hz test tone if none are on the board); PWR: stop.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -39,6 +40,7 @@ static const char *TAG = "sleepcast";
 #define TONE_MS 2000
 
 static sc_state_t s_state;
+static int s_story = -1;   /* the story picked last */
 static QueueHandle_t s_player_events;
 static TaskHandle_t s_main;
 
@@ -81,8 +83,17 @@ static void step(sc_event_t ev)
         sc_power_awake(true);   /* drawing the moon wants the full clock */
         sc_ui_glyph(s_state.glyph_count);
     }
+    if (act & SC_ACT_NEXT_STORY) {
+        s_story = sc_store_pick();
+    }
     if (act & SC_ACT_PLAY) {
-        sc_player_play_tone(TONE_HZ, TONE_MS);   /* S1: the tone stands in for the next story */
+        const sc_story_t *st = sc_store_get(s_story);
+        if (st) {
+            ESP_LOGI(TAG, "story %d of %d: %s", s_story + 1, sc_store_count(), st->title);
+            sc_player_play_story(st->path, st->ms);
+        } else {
+            sc_player_play_tone(TONE_HZ, TONE_MS);   /* no stories yet: the tone says it works */
+        }
     }
     if (act & SC_ACT_FADE_OUT) {
         sc_player_fade_out(CONFIG_SC_FADE_OUT_MS);
@@ -100,13 +111,28 @@ static void command(sc_cmd_t cmd)
     char detail[160];
     switch (cmd) {
     case SC_CMD_STATUS:
-        snprintf(detail, sizeof(detail), "mode=%s glyph=%d glyphs=%u", sc_mode_name(s_state.mode), s_state.glyph,
-                 (unsigned)s_state.glyph_count);
+        snprintf(detail, sizeof(detail), "mode=%s glyph=%d glyphs=%u stories=%d story=%d", sc_mode_name(s_state.mode),
+                 s_state.glyph, (unsigned)s_state.glyph_count, sc_store_count(), s_story + 1);
         sc_console_answer("status", ESP_OK, detail);
         break;
-    case SC_CMD_TONE:
-        step(SC_EV_PRESS);
-        sc_console_answer("tone", ESP_OK, sc_mode_name(s_state.mode));
+    case SC_CMD_PLAY:
+        step(SC_EV_PLAY);
+        snprintf(detail, sizeof(detail), "%s story=%d", sc_mode_name(s_state.mode), s_story + 1);
+        sc_console_answer("play", ESP_OK, detail);
+        break;
+    case SC_CMD_STOP:
+        step(SC_EV_STOP);
+        sc_console_answer("stop", ESP_OK, sc_mode_name(s_state.mode));
+        break;
+    case SC_CMD_LIST:
+        for (int i = 0; i < sc_store_count(); i++) {
+            const sc_story_t *st = sc_store_get(i);
+            printf("  %d %c %u:%02u  %s\n", i + 1, sc_store_played(i) ? '*' : ' ', (unsigned)(st->ms / 60000),
+                   (unsigned)(st->ms / 1000 % 60), st->title);
+        }
+        snprintf(detail, sizeof(detail), "%d stories, %d played this round (*)", sc_store_count(),
+                 sc_store_round_played());
+        sc_console_answer("list", ESP_OK, detail);
         break;
     case SC_CMD_FLASHTEST: {
         esp_err_t err = sc_store_flash_test(detail, sizeof(detail));
@@ -162,6 +188,9 @@ void app_main(void)
         ESP_LOGE(TAG, "no audio; stopping");
         return;
     }
+    if (sc_store_init() != ESP_OK) {
+        ESP_LOGW(TAG, "no stories: BOOT plays the test tone");
+    }
     if (sc_console_init(wake_main) != ESP_OK) {
         ESP_LOGW(TAG, "no console");
     }
@@ -178,10 +207,11 @@ void app_main(void)
     for (;;) {
         sc_button_t b = sc_board_poll_buttons();
         if (b == SC_BTN_BOOT) {
-            ESP_LOGI(TAG, "BOOT pressed");
-            step(SC_EV_PRESS);
+            ESP_LOGI(TAG, "BOOT: play");
+            step(SC_EV_PLAY);
         } else if (b == SC_BTN_PWR) {
-            ESP_LOGI(TAG, "PWR pressed (not a play button: it's the PMU's power key)");
+            ESP_LOGI(TAG, "PWR: stop");
+            step(SC_EV_STOP);
         }
         if (sc_ui_take_tap()) {
             ESP_LOGI(TAG, "tap");

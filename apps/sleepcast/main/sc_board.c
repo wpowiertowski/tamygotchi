@@ -24,6 +24,9 @@ static const char *TAG = "sc_board";
 #define REG_VBAT_L 0x35
 #define REG_ICC 0x62           /* the constant-current charge setting */
 #define REG_BAT_PERCENT 0xA4
+#define REG_IRQ_LEVEL 0x27     /* bits 3:2: how long PWR is held to switch off; 11 = 10 s */
+#define PKEY_OFF_MASK 0x0C
+#define PKEY_OFF_10S 0x0C
 
 #define DEBOUNCE_POLLS 3       /* 3 polls of 10 ms */
 
@@ -83,6 +86,18 @@ static esp_err_t pmu_check(void)
         const uint8_t on[2] = { REG_LDO_ONOFF0, (uint8_t)(ldo | 1) };
         err = i2c_master_transmit(pmu, on, sizeof(on), 100);
         ESP_LOGI(TAG, "ALDO1 switched on: %s", esp_err_to_name(err));
+    }
+    /* PWR is the stop button: it switches the board off only when held its
+     * longest, 10 s (as Muse sets it), not by a long press at bedtime. */
+    uint8_t lvl = 0;
+    if (pmu_rd(REG_IRQ_LEVEL, &lvl) != ESP_OK) {
+        ESP_LOGW(TAG, "PWR hold-off unread: a long hold may switch the board off");
+    } else if ((lvl & PKEY_OFF_MASK) != PKEY_OFF_10S) {
+        const uint8_t off[2] = { REG_IRQ_LEVEL, (uint8_t)((lvl & ~PKEY_OFF_MASK) | PKEY_OFF_10S) };
+        esp_err_t e = i2c_master_transmit(pmu, off, sizeof(off), 100);
+        ESP_LOGI(TAG, "PWR held 10 s switches off (0x27: %02x -> %02x): %s", lvl, off[1], esp_err_to_name(e));
+    } else {
+        ESP_LOGI(TAG, "PWR held 10 s switches off (0x27: %02x)", lvl);
     }
     return err;   /* the device stays added: sc_board_power() reads it */
 }

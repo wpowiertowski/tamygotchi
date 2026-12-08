@@ -4,6 +4,8 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bsp/esp-bsp.h"
@@ -11,6 +13,9 @@
 #include "esp_check.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
+#include "decoder/esp_audio_dec_default.h"
+#include "simple_dec/esp_audio_simple_dec.h"
+#include "simple_dec/esp_audio_simple_dec_default.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -24,11 +29,24 @@ static const char *TAG = "sc_player";
 #define RAMP_MS 30               /* the tone's own ramps, and a stop's */
 #define SETTLE_MS 120            /* silence after the amp comes on, and before it goes off */
 #define TONE_LEVEL 0.24f         /* about -12 dBFS (owner: 20 % louder than 0.2); under the volume ceiling */
+#define IN_LEN 2048              /* MP3 read from the file at a time: ~0.5 s at 32 kbps */
+#define PCM_LEN 4608             /* decoded PCM; grown if a frame needs more */
+
+typedef enum { CMD_STOP, CMD_TONE, CMD_STORY } cmd_kind_t;
 
 typedef struct {
-    bool stop;                   /* else play a tone */
-    uint32_t hz, ms;
+    cmd_kind_t kind;
+    uint32_t hz, ms;             /* the tone; ms is a story's length too */
+    char path[SC_STORE_PATH_LEN];
 } cmd_t;
+
+/* The fades, in software, on top of the codec's volume (the ceiling). */
+typedef struct {
+    uint32_t n;                  /* samples so far */
+    uint32_t in_len;             /* the fade in, in samples (0: none) */
+    float out;                   /* the fade out's gain: 1 down to 0 */
+    float out_step;              /* per sample; 0 while not fading */
+} env_t;
 
 static esp_codec_dev_handle_t s_spk;
 static QueueHandle_t s_cmds;   /* the task blocks on it: no polling, so the chip can sleep */
@@ -84,29 +102,43 @@ static void close_quietly(void)
     atomic_store(&s_open, false);
 }
 
+/* Takes a fade out or a stop asked for since the last chunk. */
+static void env_check(env_t *e)
+{
+    unsigned fade = atomic_exchange(&s_fade_ms, 0);
+    if (fade) {
+        e->out_step = 1.0f / (float)(RATE / 1000 * fade);
+    }
+    const float quick = 1.0f / (float)(RATE / 1000 * RAMP_MS);
+    if (atomic_load(&s_stop) && e->out_step < quick) {
+        e->out_step = quick;   /* a stop is quick, but not a click */
+    }
+}
+
+/* The gain for the next sample. */
+static inline float env_next(env_t *e)
+{
+    float in = e->n < e->in_len ? (float)e->n / (float)e->in_len : 1.0f;
+    e->n++;
+    if (e->out_step) {
+        e->out = fmaxf(0.0f, e->out - e->out_step);
+    }
+    return in * e->out;
+}
+
 /* Plays the tone; returns early (ramped down) on a stop or at a fade's end. */
 static esp_err_t tone(uint32_t hz, uint32_t ms)
 {
     const uint32_t total = RATE / 1000 * ms, ramp = RATE / 1000 * RAMP_MS;
     float phase = 0, step = 2.0f * (float)M_PI * (float)hz / RATE;
-    float gain = 1.0f, fade_step = 0;
+    env_t e = { .in_len = ramp, .out = 1.0f };
     bool started = false;
     for (uint32_t i = 0; i < total;) {
-        unsigned fade = atomic_exchange(&s_fade_ms, 0);
-        if (fade) {
-            fade_step = 1.0f / (float)(RATE / 1000 * fade);
-        }
-        if (atomic_load(&s_stop) && fade_step < 1.0f / ramp) {
-            fade_step = 1.0f / ramp;   /* a stop is quick, but not a click */
-        }
+        env_check(&e);
         for (int k = 0; k < CHUNK; k++, i++) {
-            /* The tone's own ramps, times any fade. */
-            float env = i < ramp ? (float)i / ramp : i >= total - ramp ? (float)(total - i) / ramp : 1.0f;
-            if (i >= total) {
-                env = 0;
-            }
-            gain = fade_step ? fmaxf(0.0f, gain - fade_step) : gain;
-            s_buf[k] = (int16_t)(sinf(phase) * env * gain * TONE_LEVEL * 32767.0f);
+            /* The tone's own ramp out, times the envelope (its ramp in, any fade). */
+            float tail = i >= total ? 0.0f : i >= total - ramp ? (float)(total - i) / ramp : 1.0f;
+            s_buf[k] = (int16_t)(sinf(phase) * tail * env_next(&e) * TONE_LEVEL * 32767.0f);
             phase += step;
             if (phase > 2.0f * (float)M_PI) {
                 phase -= 2.0f * (float)M_PI;
@@ -118,11 +150,141 @@ static esp_err_t tone(uint32_t hz, uint32_t ms)
             started = true;
             emit(SC_EV_STARTED);
         }
-        if (gain <= 0.0f) {
-            break;   /* faded or stopped */
+        if (e.out <= 0.0f) {
+            return ESP_OK;   /* faded or stopped */
         }
     }
+    emit(SC_EV_STORY_END);   /* the state machine fades (nothing left) and stops us */
     return ESP_OK;
+}
+
+/* Decoded PCM, 16-bit, to mono in place: n frames of ch channels. */
+static void to_mono(int16_t *pcm, size_t n, int ch)
+{
+    if (ch == 2) {
+        for (size_t i = 0; i < n; i++) {
+            pcm[i] = (int16_t)(((int32_t)pcm[2 * i] + pcm[2 * i + 1]) / 2);
+        }
+    }
+}
+
+/* Plays a story: the file through the MP3 decoder, faded in, at the volume
+ * ceiling. STORY_END goes out when fade_out_ms are left (by its length in
+ * stories.json) or at the file's end, whichever is first; the state machine
+ * then fades it out. Returns early on a stop or at a fade's end. */
+static esp_err_t story(const char *path, uint32_t ms)
+{
+    FILE *f = fopen(path, "rb");
+    ESP_RETURN_ON_FALSE(f, ESP_ERR_NOT_FOUND, TAG, "can't open %s", path);
+    esp_audio_simple_dec_cfg_t cfg = { .dec_type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 };
+    esp_audio_simple_dec_handle_t dec = NULL;
+    uint8_t *in = malloc(IN_LEN);
+    uint32_t pcm_len = PCM_LEN;
+    uint8_t *pcm = malloc(pcm_len);
+    esp_err_t err = ESP_OK;
+    if (!in || !pcm) {
+        err = ESP_ERR_NO_MEM;
+    } else if (esp_audio_simple_dec_open(&cfg, &dec) != ESP_AUDIO_ERR_OK) {
+        ESP_LOGE(TAG, "MP3 decoder");
+        err = ESP_FAIL;
+    }
+
+    const uint32_t fade_out = CONFIG_SC_FADE_OUT_MS;
+    const uint64_t end_at = ms > fade_out ? (uint64_t)(ms - fade_out) * (RATE / 1000) : 0;
+    env_t e = { .in_len = RATE / 1000 * CONFIG_SC_FADE_IN_MS, .out = 1.0f };
+    uint64_t played = 0;
+    bool started = false, ending = false, done = false;
+    int ch = 0;
+    size_t have = 0;   /* bytes in `in` not yet taken by the decoder */
+    while (err == ESP_OK && !done) {
+        have += fread(in + have, 1, IN_LEN - have, f);
+        const bool eos = feof(f) || ferror(f);
+        if (have == 0) {
+            break;   /* the file's end */
+        }
+        esp_audio_simple_dec_raw_t raw = { .buffer = in, .len = have, .eos = eos };
+        bool progress = false;
+        while (raw.len && !done) {
+            esp_audio_simple_dec_out_t out = { .buffer = pcm, .len = pcm_len };
+            esp_audio_err_t r = esp_audio_simple_dec_process(dec, &raw, &out);
+            if (r == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
+                uint8_t *bigger = realloc(pcm, out.needed_size);
+                if (!bigger) {
+                    err = ESP_ERR_NO_MEM;
+                    break;
+                }
+                pcm = bigger;
+                pcm_len = out.needed_size;
+                continue;
+            }
+            if (r != ESP_AUDIO_ERR_OK) {
+                ESP_LOGE(TAG, "%s: decoding failed (%d) after %u s", path, (int)r, (unsigned)(played / RATE));
+                err = ESP_FAIL;
+                break;
+            }
+            raw.buffer += raw.consumed;
+            raw.len -= raw.consumed;
+            progress |= raw.consumed || out.decoded_size;
+            if (!out.decoded_size) {
+                if (!raw.consumed) {
+                    break;   /* it wants more than there is: read on */
+                }
+                continue;
+            }
+            if (!ch) {
+                esp_audio_simple_dec_info_t info = { 0 };
+                esp_audio_simple_dec_get_info(dec, &info);
+                ESP_LOGI(TAG, "%s: %u Hz, %u ch, %u bit", path, (unsigned)info.sample_rate, (unsigned)info.channel,
+                         (unsigned)info.bits_per_sample);
+                if (info.sample_rate != RATE || info.bits_per_sample != 16 || info.channel < 1 || info.channel > 2) {
+                    ESP_LOGE(TAG, "%s isn't 24 kHz: pack it with `tools/lab sleepcast stories`", path);
+                    err = ESP_ERR_NOT_SUPPORTED;
+                    break;
+                }
+                ch = info.channel;
+            }
+            int16_t *s16 = (int16_t *)pcm;
+            const size_t n = out.decoded_size / sizeof(int16_t) / (size_t)ch;
+            to_mono(s16, n, ch);
+            env_check(&e);
+            for (size_t k = 0; k < n; k++) {
+                s16[k] = (int16_t)lroundf((float)s16[k] * env_next(&e));
+            }
+            if (esp_codec_dev_write(s_spk, s16, (int)(n * sizeof(int16_t))) != ESP_CODEC_DEV_OK) {
+                err = ESP_FAIL;
+                break;
+            }
+            played += n;
+            if (!started) {
+                started = true;
+                emit(SC_EV_STARTED);
+            }
+            if (!ending && played >= end_at) {
+                ending = true;
+                emit(SC_EV_STORY_END);
+            }
+            if (e.out <= 0.0f) {
+                done = true;   /* faded or stopped */
+            }
+        }
+        memmove(in, raw.buffer, raw.len);
+        have = raw.len;
+        if (eos && !progress) {
+            break;   /* a tail the decoder won't take */
+        }
+    }
+    if (err == ESP_OK && !ending && !done) {
+        emit(SC_EV_STORY_END);   /* it ended before its listed length */
+    }
+    ESP_LOGI(TAG, "%s: %u.%u s played%s", path, (unsigned)(played / RATE), (unsigned)(played % RATE / (RATE / 10)),
+             done ? ", faded or stopped" : "");
+    if (dec) {
+        esp_audio_simple_dec_close(dec);
+    }
+    free(in);
+    free(pcm);
+    fclose(f);
+    return err;
 }
 
 static void task(void *arg)
@@ -131,7 +293,7 @@ static void task(void *arg)
     cmd_t p;
     for (;;) {
         xQueueReceive(s_cmds, &p, portMAX_DELAY);
-        if (p.stop) {
+        if (p.kind == CMD_STOP) {
             atomic_store(&s_stop, false);
             close_quietly();
             continue;
@@ -139,20 +301,29 @@ static void task(void *arg)
         close_quietly();   /* still open from the last one (its silent fade): start clean */
         atomic_store(&s_stop, false);
         atomic_store(&s_fade_ms, 0);
-        ESP_LOGI(TAG, "tone %u Hz, %u ms, volume %d", (unsigned)p.hz, (unsigned)p.ms, CONFIG_SC_VOLUME_CEILING);
-        if (open_quietly() != ESP_OK || tone(p.hz, p.ms) != ESP_OK) {
+        esp_err_t err = open_quietly();
+        if (err == ESP_OK && p.kind == CMD_TONE) {
+            ESP_LOGI(TAG, "tone %u Hz, %u ms, volume %d", (unsigned)p.hz, (unsigned)p.ms, CONFIG_SC_VOLUME_CEILING);
+            err = tone(p.hz, p.ms);
+        } else if (err == ESP_OK) {
+            ESP_LOGI(TAG, "story %s, %u s, volume %d", p.path, (unsigned)(p.ms / 1000), CONFIG_SC_VOLUME_CEILING);
+            err = story(p.path, p.ms);
+        }
+        if (err != ESP_OK) {
             close_quietly();
             emit(SC_EV_ERROR);
             continue;
         }
-        (void)write_silence(SETTLE_MS);
-        emit(SC_EV_STORY_END);   /* the state machine fades (nothing left) and stops us */
+        (void)write_silence(SETTLE_MS);   /* then open, silent, until the state machine stops us */
     }
 }
 
 esp_err_t sc_player_init(sc_player_event_fn on_event)
 {
     s_on_event = on_event;
+    ESP_RETURN_ON_FALSE(esp_audio_dec_register_default() == ESP_AUDIO_ERR_OK &&
+                            esp_audio_simple_dec_register_default() == ESP_AUDIO_ERR_OK,
+                        ESP_FAIL, TAG, "MP3 decoder");
     /* Output only, and running only while something plays: the codec library
      * enables the I2S channel when it opens and disables it when it closes, so
      * I2S, and the power lock it holds, are on only during audio (sc_power).
@@ -201,13 +372,20 @@ esp_err_t sc_player_init(sc_player_event_fn on_event)
 
     s_cmds = xQueueCreate(4, sizeof(cmd_t));
     ESP_RETURN_ON_FALSE(s_cmds, ESP_ERR_NO_MEM, TAG, "queue");
-    ESP_RETURN_ON_FALSE(xTaskCreate(task, "sc_player", 4096, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
+    ESP_RETURN_ON_FALSE(xTaskCreate(task, "sc_player", 8192, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
     return ESP_OK;
 }
 
 void sc_player_play_tone(uint32_t hz, uint32_t ms)
 {
-    const cmd_t c = { .hz = hz, .ms = ms };
+    const cmd_t c = { .kind = CMD_TONE, .hz = hz, .ms = ms };
+    xQueueSend(s_cmds, &c, 0);
+}
+
+void sc_player_play_story(const char *path, uint32_t ms)
+{
+    cmd_t c = { .kind = CMD_STORY, .ms = ms };
+    snprintf(c.path, sizeof(c.path), "%s", path);
     xQueueSend(s_cmds, &c, 0);
 }
 
@@ -218,7 +396,7 @@ void sc_player_fade_out(uint32_t ms)
 
 void sc_player_stop(void)
 {
-    atomic_store(&s_stop, true);   /* ends a tone that's playing (a short ramp) */
-    const cmd_t c = { .stop = true };
+    atomic_store(&s_stop, true);   /* ends what's playing (a short ramp) */
+    const cmd_t c = { .kind = CMD_STOP };
     xQueueSend(s_cmds, &c, 0);     /* then the codec closes: amp off, I2S off */
 }

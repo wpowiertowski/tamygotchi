@@ -26,7 +26,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75C, 32 MB quad flash (`docs/KNOWLEDGE_
 | App | Table | NVS | App | Data |
 |---|---|---|---|---|
 | `muse` | 0x10000 | 0x11000, 0xC000 | `ota_0` 0x20000 and `ota_1` 0x420000, 4 MB each | `otadata` 0x1D000, `phy_init` 0x1F000, `prod_data`/`prod_bak` 0x820000, `apps` 0x830000 (2 MB), `files` 0xA30000 (4 MB), `mg_queue` 0xE30000 to 16 MB; the upper 16 MB unused (`esp32/partitions_muse.csv` at `440e06f`) [V] |
-| `sleepcast` | 0x8000 | 0x9000, 0x6000 | `factory` 0x10000, 4 MB | `stories` 0x410000 to 0x2000000 (28 MB, LittleFS) |
+| `sleepcast` | 0x8000 | 0x9000, 0x6000 | `factory` 0x10000, 4 MB | `stories` 0x410000 to 0x2000000 (28 MB, LittleFS), written by `tools/lab sleepcast stories DIR` (only onto a board that holds sleepcast; only the blocks the stories need, the rest left as it was) |
 | `_template` | 0x8000 | 0x9000, 0x6000 | `factory` 0x10000, 4 MB | none |
 
 ## Switching to Muse

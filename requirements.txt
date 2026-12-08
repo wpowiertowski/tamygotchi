@@ -1,2 +1,4 @@
 pillow
 pyserial
+# sleepcast: the story store image (apps/sleepcast/tools/pack_stories.py)
+littlefs-python==0.19.2
