@@ -3,14 +3,14 @@
 # the host tests under ASan and UBSan. `tools/lab sleepcast help` lists them.
 . "$(dirname "$0")/../../tools/lib/idf_app.sh"
 
-# Each tests/*_test.c against the plain-C modules in main/ it needs.
+# Each tests/*_test.c against main/'s plain-C modules (no ESP-IDF headers).
 sc_test() {
     local out=$here/build/sleepcast-tests t name
     mkdir -p "$out"
     for t in "$app_dir"/tests/*_test.c; do
         name=$(basename "$t" .c)
         cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I "$app_dir/main" "$t" "$app_dir/main/sc_state.c" -o "$out/$name"
+            -I "$app_dir/main" "$t" "$app_dir/main/sc_state.c" "$app_dir/main/sc_moon.c" -lm -o "$out/$name"
         "$out/$name"
     done
 }

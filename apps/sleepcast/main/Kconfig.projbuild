@@ -37,6 +37,30 @@ menu "sleepcast"
             The ESP32-S3 takes 240, 160 or 80 MHz, or its 40 MHz crystal
             divided by a whole number: 40, 20, 13, 10.
 
+    config SC_GLOW_MIN
+        int "The moon's glow: lowest panel brightness (percent)"
+        range 1 100
+        default 4
+
+    config SC_GLOW_MAX
+        int "The moon's glow: highest panel brightness (percent)"
+        range 1 100
+        default 14
+        help
+            R5: after a press the moon fills the screen and breathes slowly
+            between SC_GLOW_MIN and this. Its colours are dim amber already;
+            these keep it a night light, not a lamp. Tune by eye in the dark.
+
+    config SC_GLOW_PERIOD_MS
+        int "The moon's glow: one slow breath (ms)"
+        range 1000 20000
+        default 4000
+
+    config SC_GLOW_FADE_MS
+        int "The moon fading in and out (ms)"
+        range 0 5000
+        default 700
+
     config SC_GLYPH_MS
         int "How long the dim glyph shows after a press (ms)"
         range 1000 30000

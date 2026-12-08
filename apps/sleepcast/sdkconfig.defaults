@@ -42,3 +42,7 @@ CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 # CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND is not set
 # Time at each CPU speed and in light sleep, for the console's >pm
 CONFIG_PM_PROFILING=y
+
+# The main task renders through lv_refr_now() (sc_ui: the moon drawn before the
+# panel lights), so it gets the LVGL task's stack size: 3.5 KB overflowed.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

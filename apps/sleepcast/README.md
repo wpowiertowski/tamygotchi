@@ -7,7 +7,7 @@ A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-
 
 ## Status
 
-S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) with the dim moon glyph, a second press stops it; flash above 16 MB is tested. Stories come in S3 (DESIGN.md, milestones).
+S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) and a pixel-art moon that fills the screen and glows slowly in dim amber; a second press stops it; flash above 16 MB is tested. `tools/lab sleepcast test` also writes nothing, but `build/sleepcast-tests/moon_test out.ppm` renders the moon for a look on the computer. Stories come in S3 (DESIGN.md, milestones).
 
 ## Commands
 
@@ -35,7 +35,9 @@ DRM-free audio the parent supplies: own recordings, public-domain audiobooks, bo
 | `CONFIG_SC_TAP_TO_PLAY` | y | a tap on the screen while idle starts a story too (owner to confirm) |
 | `CONFIG_SC_VOLUME_CEILING` | 40 | the loudest a story may play, in percent, until the parent sets it |
 | `CONFIG_SC_FADE_IN_MS` / `CONFIG_SC_FADE_OUT_MS` | 2000 / 3000 | fades in and out |
-| `CONFIG_SC_GLYPH_MS` | 5000 | how long the dim glyph shows after a press |
+| `CONFIG_SC_GLYPH_MS` | 5000 | how long the moon shows after a press |
+| `CONFIG_SC_GLOW_MIN` / `CONFIG_SC_GLOW_MAX` | 4 / 14 | the moon's slow glow, as panel brightness in percent |
+| `CONFIG_SC_GLOW_PERIOD_MS` / `CONFIG_SC_GLOW_FADE_MS` | 4000 / 700 | one breath of the glow; its fades in and out |
 | `CONFIG_SC_CPU_MIN_MHZ` | 20 | the CPU clock when idle (40 MHz crystal ÷ a whole number: 40, 20, 13, 10); 240 while the glyph shows or audio plays |
 
 Set them in `sdkconfig.defaults` to keep them.

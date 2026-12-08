@@ -192,11 +192,12 @@ void app_main(void)
         }
         command(sc_console_take());
         step(SC_EV_TICK);
+        sc_ui_tick(now_ms());
 
         /* Idle and dark, buttons up: let the CPU drop and sleep until a
          * button, a touch, the player or the console wakes us. Otherwise
          * full speed, polling the buttons and timing the state machine. */
-        bool idle = s_state.mode == SC_IDLE && !s_state.glyph && sc_board_buttons_up();
+        bool idle = s_state.mode == SC_IDLE && !s_state.glyph && !sc_ui_busy() && sc_board_buttons_up();
         sc_power_awake(!idle);
         if (idle) {
             sc_board_arm_wake();
