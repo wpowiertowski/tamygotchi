@@ -43,7 +43,7 @@ The template's table (`apps/_template/partitions.csv`) is the base: `nvs` as abo
 
 | Name | Offset | Size | Owner | Status |
 |---|---|---|---|---|
-| (none yet) | | | | |
+| `stories` | 0x1000000 | 16 MB | sleepcast (LittleFS, written by `tools/lab sleepcast stories`) | planned; brief 2's S2 tests reading and writing up here first |
 
 ## Switching apps
 

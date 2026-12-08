@@ -1,0 +1,200 @@
+/*
+ * Host test for sleepcast's state machine (main/sc_state.c), under ASan and
+ * UBSan: `tools/lab sleepcast test`.
+ */
+#include <stdio.h>
+
+#include "sc_state.h"
+
+static int s_fails;
+
+#define CHECK(cond)                                                                    \
+    do {                                                                               \
+        if (!(cond)) {                                                                 \
+            fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+            s_fails++;                                                                 \
+        }                                                                              \
+    } while (0)
+
+static const sc_config_t CFG = { .tap_to_play = true, .glyph_ms = 5000, .fade_out_ms = 3000 };
+
+/* Ticks every 50 ms from *t up to (not including) until; returns the OR of the actions. */
+static unsigned run(sc_state_t *s, uint32_t *t, uint32_t until)
+{
+    unsigned act = 0;
+    for (; (int32_t)(until - *t) > 0; *t += 50) {
+        act |= sc_state_step(s, SC_EV_TICK, *t);
+    }
+    return act;
+}
+
+static void start_stop_by_press(void)
+{
+    sc_state_t s;
+    uint32_t t = 1000;
+    sc_state_init(&s, &CFG, t);
+    CHECK(s.mode == SC_IDLE);
+
+    unsigned a = sc_state_step(&s, SC_EV_PRESS, t);
+    CHECK(a == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
+    CHECK(s.mode == SC_WAKE && s.glyph && s.glyph_count == 1);
+
+    CHECK(sc_state_step(&s, SC_EV_STARTED, t += 300) == 0);
+    CHECK(s.mode == SC_PLAYING);
+
+    /* The glyph goes, and the panel with it, glyph_ms after the press, once. */
+    a = run(&s, &t, 1000 + 4950);
+    CHECK(!(a & SC_ACT_PANEL_OFF) && s.glyph);
+    a = run(&s, &t, 1000 + 5100);
+    CHECK(a == SC_ACT_PANEL_OFF && !s.glyph);
+    CHECK(run(&s, &t, 60000) == 0);
+    CHECK(s.mode == SC_PLAYING);
+
+    /* A second press stops it: glyph again, fade out, then stop and dark. */
+    a = sc_state_step(&s, SC_EV_PRESS, t);
+    CHECK(a == (SC_ACT_GLYPH_ON | SC_ACT_FADE_OUT));
+    CHECK(s.mode == SC_FADE_OUT && s.glyph_count == 2);
+    uint32_t pressed = t;
+    a = run(&s, &t, pressed + 2950);
+    CHECK(a == 0 && s.mode == SC_FADE_OUT);
+    a = run(&s, &t, pressed + 3100);
+    CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
+    a = run(&s, &t, pressed + 5100);
+    CHECK(a == SC_ACT_PANEL_OFF);
+}
+
+static void story_ends_by_itself(void)
+{
+    sc_state_t s;
+    uint32_t t = 0;
+    sc_state_init(&s, &CFG, t);
+    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_STARTED, t += 100);
+    run(&s, &t, 600000);   /* ten minutes of story */
+
+    unsigned a = sc_state_step(&s, SC_EV_STORY_END, t);
+    CHECK(a == SC_ACT_FADE_OUT && s.mode == SC_FADE_OUT);
+    a = run(&s, &t, t + 3100);
+    CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
+    /* Exactly one story: nothing starts again. */
+    CHECK(run(&s, &t, t + 60000) == 0 && s.mode == SC_IDLE);
+}
+
+static void taps(void)
+{
+    sc_state_t s;
+    uint32_t t = 0;
+
+    /* A tap starts a story when idle, with tap_to_play... */
+    sc_state_init(&s, &CFG, t);
+    CHECK(sc_state_step(&s, SC_EV_TAP, t) == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
+    sc_state_step(&s, SC_EV_STARTED, t += 100);
+    /* ...but never stops one. */
+    CHECK(sc_state_step(&s, SC_EV_TAP, t += 100) == 0 && s.mode == SC_PLAYING);
+
+    /* Without tap_to_play, a tap does nothing. */
+    sc_config_t no_tap = CFG;
+    no_tap.tap_to_play = false;
+    sc_state_init(&s, &no_tap, t);
+    CHECK(sc_state_step(&s, SC_EV_TAP, t) == 0 && s.mode == SC_IDLE);
+}
+
+static void presses_while_starting_and_stopping(void)
+{
+    sc_state_t s;
+    uint32_t t = 0;
+    sc_state_init(&s, &CFG, t);
+
+    /* Pressed again before the player started: stop. */
+    sc_state_step(&s, SC_EV_PRESS, t);
+    CHECK(sc_state_step(&s, SC_EV_PRESS, t += 200) == (SC_ACT_GLYPH_ON | SC_ACT_FADE_OUT));
+    CHECK(s.mode == SC_FADE_OUT);
+
+    /* Pressed while fading out: seen (the glyph), still stopping. */
+    CHECK(sc_state_step(&s, SC_EV_PRESS, t += 1000) == SC_ACT_GLYPH_ON);
+    CHECK(s.mode == SC_FADE_OUT);
+    run(&s, &t, 200 + 3100);
+    CHECK(s.mode == SC_IDLE);
+
+    /* A story shorter than its fade, ending before it started. */
+    sc_state_step(&s, SC_EV_PRESS, t += 10000);
+    CHECK(sc_state_step(&s, SC_EV_STORY_END, t += 10) == SC_ACT_FADE_OUT && s.mode == SC_FADE_OUT);
+}
+
+static void errors(void)
+{
+    sc_state_t s;
+    uint32_t t = 0;
+    const sc_event_t lead_in[][2] = {
+        { SC_EV_PRESS, SC_EV_TICK },      /* WAKE */
+        { SC_EV_PRESS, SC_EV_STARTED },   /* PLAYING */
+    };
+    for (unsigned i = 0; i < 2; i++) {
+        sc_state_init(&s, &CFG, t);
+        sc_state_step(&s, lead_in[i][0], t);
+        sc_state_step(&s, lead_in[i][1], t += 10);
+        CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) & SC_ACT_STOP);
+        CHECK(s.mode == SC_IDLE);
+        CHECK(!(run(&s, &t, t + 60000) & (SC_ACT_PLAY | SC_ACT_NEXT_STORY)));   /* no retry */
+    }
+
+    /* While fading out. */
+    sc_state_init(&s, &CFG, t);
+    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_STARTED, t += 10);
+    sc_state_step(&s, SC_EV_PRESS, t += 10);
+    CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) & SC_ACT_STOP);
+    CHECK(s.mode == SC_IDLE);
+
+    /* When idle: nothing to stop. */
+    CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) == 0);
+}
+
+static void stray_player_events(void)
+{
+    sc_state_t s;
+    sc_state_init(&s, &CFG, 0);
+    CHECK(sc_state_step(&s, SC_EV_STARTED, 10) == SC_ACT_STOP && s.mode == SC_IDLE);
+    CHECK(sc_state_step(&s, SC_EV_STORY_END, 20) == SC_ACT_STOP && s.mode == SC_IDLE);
+}
+
+static void clock_wraps(void)
+{
+    sc_state_t s;
+    uint32_t t = 0xFFFFF000u;   /* 4 s before the 32-bit millisecond clock wraps */
+    sc_state_init(&s, &CFG, t);
+    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_STARTED, t += 100);
+    unsigned a = run(&s, &t, 0xFFFFF000u + 5100);   /* past the wrap */
+    CHECK(a == SC_ACT_PANEL_OFF);
+    sc_state_step(&s, SC_EV_PRESS, t);
+    uint32_t pressed = t;
+    a = run(&s, &t, pressed + 3100);
+    CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
+}
+
+static void names(void)
+{
+    CHECK(sc_mode_name(SC_FADE_OUT)[0] == 'f');
+    CHECK(sc_mode_name((sc_mode_t)99)[0] == '?');
+    CHECK(sc_event_name(SC_EV_TICK)[0] == 't');
+    CHECK(sc_event_name((sc_event_t)99)[0] == '?');
+}
+
+int main(void)
+{
+    start_stop_by_press();
+    story_ends_by_itself();
+    taps();
+    presses_while_starting_and_stopping();
+    errors();
+    stray_player_events();
+    clock_wraps();
+    names();
+    if (s_fails) {
+        fprintf(stderr, "%d check(s) failed\n", s_fails);
+        return 1;
+    }
+    puts("state_test: ok");
+    return 0;
+}

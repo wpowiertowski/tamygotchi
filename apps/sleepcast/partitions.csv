@@ -1,0 +1,9 @@
+# sleepcast: follows the lab flash map (docs/FLASH_MAP.md).
+# No otadata or phy_init: no OTA and no radio. Muse's otadata may still sit
+# at 0x1D000; with no otadata row the bootloader boots factory [A: S1].
+# stories sits in the lab's shared area above 16 MB if S2 passes; it's
+# written only by `tools/lab sleepcast stories`, never with the app.
+# Name,   Type, SubType,  Offset,    Size
+nvs,      data, nvs,      0x11000,   0xC000,
+factory,  app,  factory,  0x20000,   4M,
+stories,  data, littlefs, 0x1000000, 16M,

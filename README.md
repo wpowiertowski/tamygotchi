@@ -11,6 +11,7 @@ ESP32-S3R8 (8 MB octal PSRAM), 32 MB flash, a 1.75" 466 × 466 round AMOLED (CO5
 | App | Kind | Status | What |
 |---|---|---|---|
 | [`muse`](apps/muse/README.md) | muse-overlay | M4 done on the board | A Muse companion with push-to-talk and Tamy, its pixel character; an overlay on Meta's Muse Gadget SDK |
+| [`sleepcast`](apps/sleepcast/README.md) | idf | S0: scaffold | A bedside story player for a 5-year-old: one press, one story, in the dark |
 | [`_template`](apps/_template/README.md) | idf | builds | The smallest ESP-IDF app for the board; `tools/lab new` copies it |
 
 How apps are laid out, and how to add one: [`apps/README.md`](apps/README.md).

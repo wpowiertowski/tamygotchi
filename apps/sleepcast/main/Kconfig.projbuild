@@ -1,0 +1,35 @@
+menu "sleepcast"
+
+    config SC_TAP_TO_PLAY
+        bool "A tap on the screen while idle starts a story"
+        default y
+        help
+            R1: the BOOT button always starts and stops a story. With this,
+            tapping the screen while nothing plays starts one too; a tap
+            never stops one. Owner to confirm.
+
+    config SC_VOLUME_CEILING
+        int "Default volume ceiling (percent)"
+        range 0 100
+        default 40
+        help
+            R4: the loudest a story may play, enforced in firmware. The parent
+            changes it over the console (>vol_max=); this is the value until
+            then.
+
+    config SC_FADE_IN_MS
+        int "Fade in (ms)"
+        range 0 10000
+        default 2000
+
+    config SC_FADE_OUT_MS
+        int "Fade out (ms), on stop and at the end"
+        range 0 10000
+        default 3000
+
+    config SC_GLYPH_MS
+        int "How long the dim glyph shows after a press (ms)"
+        range 1000 30000
+        default 5000
+
+endmenu
