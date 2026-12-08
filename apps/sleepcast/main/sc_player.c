@@ -23,7 +23,7 @@ static const char *TAG = "sc_player";
 #define CHUNK 240                /* 10 ms of samples */
 #define RAMP_MS 30               /* the tone's own ramps, and a stop's */
 #define SETTLE_MS 120            /* silence after the amp comes on, and before it goes off */
-#define TONE_LEVEL 0.2f          /* about -14 dBFS: quiet, under the volume ceiling */
+#define TONE_LEVEL 0.24f         /* about -12 dBFS (owner: 20 % louder than 0.2); under the volume ceiling */
 
 typedef struct {
     bool stop;                   /* else play a tone */
