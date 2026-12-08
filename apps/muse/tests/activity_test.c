@@ -1,8 +1,9 @@
 /*
- * Host test for tamy_activity.c (tamy/patches/0003), on event sequences like
- * the ones the M2 probe recorded. Build against the patched SDK:
+ * Host test for tamy_activity.c (apps/muse/patches/0003), on event sequences
+ * like the ones the M2 probe recorded. `tools/lab muse activity-test` runs it;
+ * by hand, against the patched SDK:
  *   cc -std=c11 -Wall -Wextra -Werror -I <sdk>/esp32/components/muse \
- *      tamy/tests/activity_test.c <sdk>/esp32/components/muse/tamy_activity.c
+ *      apps/muse/tests/activity_test.c <sdk>/esp32/components/muse/tamy_activity.c
  */
 #include <stdio.h>
 #include <stdlib.h>

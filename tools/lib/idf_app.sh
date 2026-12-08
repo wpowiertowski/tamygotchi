@@ -1,0 +1,67 @@
+# The commands every plain ESP-IDF app in the lab gets (APP_KIND=idf). An
+# app's app.sh is just:
+#
+#   #!/bin/bash
+#   . "$(dirname "$0")/../../tools/lib/idf_app.sh"
+#   idf_app_main "$@"
+#
+# Each command runs idf.py on apps/<name> with its build, and the sdkconfig
+# generated from sdkconfig.defaults, in build/<name>/ at the repo root, so
+# nothing generated lands in the app's directory except managed_components/
+# (ignored) and dependencies.lock (committed). ESP-IDF comes from LAB_IDF
+# unless one is already active.
+set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/env.sh"
+
+app_dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=/dev/null
+. "$app_dir/app.env"
+bdir=$here/build/$APP_NAME
+
+idf_app_usage() {
+    cat <<EOF
+tools/lab $APP_NAME <command>    ($APP_DESC)
+
+  build              build/$APP_NAME/ (sdkconfig there too)
+  flash   [port]     the bootloader, partition table and app; port found when left out
+  monitor [port]     idf.py monitor (Ctrl-] quits)
+  menuconfig         edits build/$APP_NAME/sdkconfig; copy what to keep into sdkconfig.defaults
+  size               idf.py size
+  clean              removes build/$APP_NAME/
+  setup              nothing to set up (tools/lab setup runs it for every app)
+
+Flashing replaces whatever app is on the board. Never erase the flash without
+the owner's OK: it holds the Muse SDK token and pairing (docs/FLASH_MAP.md).
+EOF
+}
+
+idf() {
+    use_idf
+    if [ -n "${IDF_EXPORT:-}" ]; then
+        # shellcheck source=/dev/null
+        . "$IDF_EXPORT" >/dev/null 2>&1
+    fi
+    command -v idf.py >/dev/null 2>&1 || die "idf.py not found after activating ESP-IDF"
+    mkdir -p "$bdir"
+    idf.py -C "$app_dir" -B "$bdir" -D SDKCONFIG="$bdir/sdkconfig" -D IDF_TARGET="$APP_TARGET" "$@"
+}
+
+idf_app_main() {
+    local cmd=${1:-help}
+    [ $# -gt 0 ] && shift
+    case $cmd in
+        help|-h|--help) idf_app_usage ;;
+        setup) ;;
+        build) idf build ;;
+        flash) idf ${1:+-p "$1"} flash ;;
+        monitor) idf ${1:+-p "$1"} monitor ;;
+        menuconfig) idf menuconfig ;;
+        size) idf size ;;
+        clean)
+            [ -n "$APP_NAME" ] || die "app.env has no APP_NAME"
+            rm -rf "$bdir"
+            echo "removed build/$APP_NAME"
+            ;;
+        *) idf_app_usage >&2; die "unknown command: $cmd" ;;
+    esac
+}

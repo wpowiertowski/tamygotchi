@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Send a Muse Gadgets SDK token to a gadget over its serial console.
 
-    tools/sdk_token.py PORT
+    apps/muse/tools/sdk_token.py PORT     (tools/lab muse token finds the port)
 
 The token comes from $MUSE_SDK_TOKEN, else stdin when piped
-(pbpaste | tools/build.sh token), else a prompt that masks it with *; never
+(pbpaste | tools/lab muse token), else a prompt that masks it with *; never
 from the command line, so it stays out of shell history. Same handshake as the SDK's
 web flasher (web-flasher/sdk-token.js): send "\\n>sdk_token=<token>\\n" at
 115200 baud every 3 s until the gadget answers "@sdk_token ok" (it stores the
 token in NVS and restarts) or "@sdk_token error ...", for at most 25 s.
-Needs pyserial (tools/setup.sh puts it in .venv).
+Needs pyserial (tools/lab setup puts it in .venv).
 """
 import getpass
 import os

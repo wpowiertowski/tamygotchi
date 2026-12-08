@@ -58,3 +58,8 @@ dkms.conf
 build/
 .venv/
 __pycache__/
+
+# Lab apps: ESP-IDF downloads into each app; generated sdkconfig belongs in build/<app>/
+managed_components/
+apps/*/sdkconfig
+apps/*/sdkconfig.old
