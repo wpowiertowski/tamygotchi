@@ -1,0 +1,5 @@
+# Story audio is the parent's, never the repo's (brief 2, R9).
+stories/
+*.mp3
+*.wav
+*.aiff

@@ -67,6 +67,13 @@ jobs:
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/bootloader/*.bin
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/partition_table/*.bin
 
+  sleepcast-tests:
+    # The sleepcast state machine on the host, under ASan and UBSan.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/lab sleepcast test
+
   apps-matrix:
     # The plain ESP-IDF apps that opt in (APP_CI=1), the template included.
     runs-on: ubuntu-latest

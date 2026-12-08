@@ -1,0 +1,8 @@
+# sleepcast owns the whole flash (docs/FLASH_MAP.md): ESP-IDF's usual places
+# for the table (0x8000), nvs and the app, then stories to the 32 MB end:
+# about 28 MB, some 2 hours at 32 kbps. stories is written only by
+# `tools/lab sleepcast stories`, never with the app.
+# Name,   Type, SubType,  Offset,    Size
+nvs,      data, nvs,      0x9000,    0x6000,
+factory,  app,  factory,  0x10000,   4M,
+stories,  data, littlefs, 0x410000,  0x1BF0000,

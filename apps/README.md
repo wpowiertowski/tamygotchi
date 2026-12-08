@@ -21,7 +21,8 @@ Every `apps/<name>/` has:
 - **`app.sh`**, executable. Its first argument is the command; `help` lists the commands, and `setup` (run by `tools/lab setup`) prepares anything the app needs, or nothing. It sources `tools/env.sh` (`here`, `py`, `die`, `use_idf`, `LAB_IDF`).
 - **`README.md`**: what the app does and how to run it.
 - **`DESIGN.md`**: requirements, dated decisions, the hardware it uses, milestones, open questions; status tags [V], [S], [A] as in `docs/KNOWLEDGE_BASE.md`.
-- **Flash**: it follows [`docs/FLASH_MAP.md`](../docs/FLASH_MAP.md): the table at 0x10000, the shared `nvs` at 0x11000 with its own namespaces, never erasing.
+- **Flash**: the app owns the whole flash ([`docs/FLASH_MAP.md`](../docs/FLASH_MAP.md)): its own partition table (the template's: table 0x8000, `nvs` 0x9000, app 0x10000), its own NVS namespaces, never erasing NVS on errors. `tools/lab` wipes the board when switching to it from another app (`--wipe`).
+- **`APP_PROJECT`** (optional): the project name its images carry, when it isn't `APP_NAME` (Muse's is `muse-gadget`); `tools/lab` tells the apps on a board apart by it.
 
 ## The two kinds
 
@@ -44,7 +45,7 @@ Names are lowercase letters, digits and `_`, start with a letter, and are 15 cha
 1. Fill in `APP_DESC` in `app.env`, the README and `DESIGN.md`.
 2. Add the app to the table in the lab's `README.md`.
 3. Leave `APP_CI=1` so CI builds it (`tools/lab list --ci-json` feeds CI's matrix).
-4. If it needs partitions in the shared data area above 16 MB, list them in `docs/FLASH_MAP.md` first.
+4. Add its layout to the table in `docs/FLASH_MAP.md`.
 5. Shared code moves to `components/` when a second app needs it, not before.
 
 ## The template

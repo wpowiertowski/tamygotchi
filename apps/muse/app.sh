@@ -15,6 +15,8 @@
 #      in build-muse-<profile>-tamy/ so a stock build's sdkconfig can't mask it
 set -euo pipefail
 . "$(dirname "$0")/tools/env.sh"
+# shellcheck source=/dev/null
+. "$app/app.env"
 
 usage() {
     cat <<'EOF'
@@ -23,7 +25,9 @@ tools/lab muse <command>
   setup                           the SDK submodule, with our patches applied
                                   on every `git submodule update` (tools/lab setup runs it)
   build   [board]                 firmware; board defaults to s3 (Waveshare 1.75C)
-  flash   [board] [serial|port]
+  flash   [board] [serial|port] [--wipe]
+                                  --wipe erases the whole flash first; switching from
+                                  another app needs it (docs/FLASH_MAP.md)
   monitor [board] [serial|port]   idf.py monitor on the build's ELF
   token   [board] [serial|port]   send the SDK token over serial (prompted, never stored)
   stock build|flash [board] [serial|port]
@@ -47,6 +51,11 @@ port() { "$py" "$esp32/tools/muse/ports.py" "$board" "$@"; }
 # build | flash | monitor | token, and stock build | flash.
 firmware() {
     need_sdk
+    local wipe=0 args=() a
+    for a in "$@"; do
+        if [ "$a" = --wipe ]; then wipe=1; else args+=("$a"); fi
+    done
+    set -- ${args[@]+"${args[@]}"}
     local stock=
     if [ "$1" = stock ]; then
         stock=1
@@ -80,6 +89,11 @@ firmware() {
     fi
 
     use_idf
+    if [ "$cmd" = flash ]; then
+        local p
+        p=$(port "$@")
+        lab_switch_guard "$p" "$APP_PROJECT" "$wipe"
+    fi
 
     if [ -n "$stock" ]; then
         remove_avatar

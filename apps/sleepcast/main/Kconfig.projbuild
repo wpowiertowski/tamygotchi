@@ -1,0 +1,73 @@
+menu "sleepcast"
+
+    config SC_TAP_TO_PLAY
+        bool "A tap on the screen while idle starts a story"
+        default y
+        help
+            R1: the BOOT button always starts and stops a story. With this,
+            tapping the screen while nothing plays starts one too; a tap
+            never stops one. Owner to confirm.
+
+    config SC_VOLUME_CEILING
+        int "Default volume ceiling (percent)"
+        range 0 100
+        default 40
+        help
+            R4: the loudest a story may play, enforced in firmware. The parent
+            changes it over the console (>vol_max=); this is the value until
+            then.
+
+    config SC_FADE_IN_MS
+        int "Fade in (ms)"
+        range 0 10000
+        default 2000
+
+    config SC_FADE_OUT_MS
+        int "Fade out (ms), on stop and at the end"
+        range 0 10000
+        default 3000
+
+    config SC_CPU_MIN_MHZ
+        int "Lowest CPU clock when idle (MHz)"
+        range 10 40
+        default 20
+        help
+            The CPU runs at 240 MHz while the glyph shows or audio plays, and
+            drops to this when idle and dark, with light sleep where it can.
+            The ESP32-S3 takes 240, 160 or 80 MHz, or its 40 MHz crystal
+            divided by a whole number: 40, 20, 13, 10.
+
+    config SC_GLOW_MIN
+        int "The moon's glow: lowest panel brightness (percent)"
+        range 1 100
+        default 4
+
+    config SC_GLOW_MAX
+        int "The moon's glow: highest panel brightness (percent)"
+        range 1 100
+        default 14
+        help
+            R5: after a press the moon fills the screen and breathes slowly
+            between SC_GLOW_MIN and this. Its colours are dim amber already;
+            these keep it a night light, not a lamp. Tune by eye in the dark.
+
+    config SC_GLOW_PERIOD_MS
+        int "The moon's glow: one slow breath (ms)"
+        range 1000 20000
+        default 4000
+
+    config SC_GLOW_FADE_MS
+        int "The moon fading in and out (ms)"
+        range 0 5000
+        default 700
+
+    config SC_GLYPH_MS
+        int "How long the moon glows after a press or a touch (ms)"
+        range 1000 600000
+        default 60000
+        help
+            The owner's choice (2026-12-07): a minute. Each press or touch
+            starts it again. The CPU stays at its idle clock while the moon
+            only glows (the glow is the panel's brightness).
+
+endmenu
