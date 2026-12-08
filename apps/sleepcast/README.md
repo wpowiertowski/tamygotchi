@@ -7,7 +7,7 @@ A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-
 
 ## Status
 
-S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) and a pixel-art moon that fills the screen and glows slowly in dim amber; a second press stops it; flash above 16 MB is tested. `tools/lab sleepcast test` also writes nothing, but `build/sleepcast-tests/moon_test out.ppm` renders the moon for a look on the computer. Stories come in S3 (DESIGN.md, milestones).
+S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) and a pixel-art moon that fills the screen and glows slowly in dim amber; a second press stops it; flash above 16 MB is tested. To see the moon on the computer: `tools/lab sleepcast test`, then `build/sleepcast-tests/moon_test moon.ppm`. Stories come in S3 (DESIGN.md, milestones).
 
 ## Commands
 
