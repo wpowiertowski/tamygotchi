@@ -6,8 +6,8 @@ on:
   pull_request:
 
 jobs:
-  avatar:
-    # Fast host-side check of Tamy's renderer: strict build, sanitizers, GIFs.
+  muse-avatar:
+    # Fast host-side checks of the Muse app: Tamy's renderer, the activity logic.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,33 +17,33 @@ jobs:
         run: |
           sdk=third_party/muse-gadget-sdk/esp32
           cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I $sdk/components/muse $sdk/tools/muse/anim.c tamy/avatar/muse_pixel.c \
+            -I $sdk/components/muse $sdk/tools/muse/anim.c apps/muse/avatar/muse_pixel.c \
             -lm -o /tmp/tamy_anim
           mkdir -p /tmp/frames && /tmp/tamy_anim /tmp/frames
-      - name: Activity logic (tamy/patches/0003) under ASan and UBSan
+      - name: Activity logic (apps/muse/patches/0003) under ASan and UBSan
         run: |
-          bash -c '. tools/env.sh && apply_patches'
+          bash -c '. apps/muse/tools/env.sh && apply_patches'
           muse=third_party/muse-gadget-sdk/esp32/components/muse
           cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I $muse tamy/tests/activity_test.c $muse/tamy_activity.c -o /tmp/activity_test
+            -I $muse apps/muse/tests/activity_test.c $muse/tamy_activity.c -o /tmp/activity_test
           /tmp/activity_test
       - name: Strict compile and GIFs
         run: |
           python3 -m pip install --quiet pillow
-          tools/preview.sh build/avatar-gifs
+          tools/lab muse preview build/avatar-gifs
       - uses: actions/upload-artifact@v4
         with:
           name: avatar-gifs
           path: build/avatar-gifs
 
-  build:
+  muse-build:
     runs-on: ubuntu-latest
-    needs: avatar
+    needs: muse-avatar
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - name: Build for the Waveshare 1.75C
+      - name: Build Muse for the Waveshare 1.75C
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.0.3
@@ -56,13 +56,52 @@ jobs:
           # (outputs can hold an SDK token; CI has none), so open the tree
           # back up for the upload and the checkout's cleanup.
           command: >-
-            ../../../tools/build.sh build s3 || { tail -50 /tmp/muse_build_s3.log; rc=1; };
+            ../../../tools/lab muse build s3 || { tail -50 /tmp/muse_build_s3.log; rc=1; };
             chmod -R a+rwX ../../..; exit ${rc:-0}
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-s3
+          name: firmware-muse-s3
           path: |
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/*.bin
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/flash_args
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/bootloader/*.bin
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/partition_table/*.bin
+
+  apps-matrix:
+    # The plain ESP-IDF apps that opt in (APP_CI=1), the template included.
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.list.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "apps=$(tools/lab list --ci-json)" >> "$GITHUB_OUTPUT"
+
+  apps:
+    runs-on: ubuntu-latest
+    needs: apps-matrix
+    if: needs.apps-matrix.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.apps-matrix.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.app }} for the Waveshare 1.75C
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.3
+          target: esp32s3
+          path: apps/${{ matrix.app }}
+          # Built as root in the container: open the tree up for the upload.
+          command: >-
+            ../../tools/lab ${{ matrix.app }} build || rc=1;
+            chmod -R a+rwX ../..; exit ${rc:-0}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.app }}
+          path: |
+            build/${{ matrix.app }}/*.bin
+            build/${{ matrix.app }}/flash_args
+            build/${{ matrix.app }}/bootloader/*.bin
+            build/${{ matrix.app }}/partition_table/*.bin
