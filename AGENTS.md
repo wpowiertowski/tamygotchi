@@ -1,6 +1,6 @@
 # Working in this repo
 
-A lab of single-purpose firmware apps for the Waveshare ESP32-S3-Touch-AMOLED-1.75C. Read `README.md`, `apps/README.md`, `docs/FLASH_MAP.md` and the app's own `DESIGN.md` before changing an app.
+Tamygotchi: a lab of single-purpose firmware apps for the Waveshare ESP32-S3-Touch-AMOLED-1.75C. Read `README.md`, `apps/README.md`, `docs/FLASH_MAP.md` and the app's own `DESIGN.md` before changing an app.
 
 ## Layout: where things go
 
@@ -8,7 +8,7 @@ A lab of single-purpose firmware apps for the Waveshare ESP32-S3-Touch-AMOLED-1.
 |---|---|
 | `apps/<name>/` | one app: `app.env`, `app.sh`, `README.md`, `DESIGN.md` and its sources (the contract: `apps/README.md`) |
 | `apps/_template/` | the smallest ESP-IDF app; `tools/lab new` copies it. Keep it minimal and building |
-| `apps/muse/` | Tamygotchi, an overlay on the Muse Gadget SDK: patches, avatar, sdkconfig overlays, its tools |
+| `apps/muse/` | the Muse app, an overlay on the Muse Gadget SDK: patches, Tamy's avatar, sdkconfig overlays, its tools |
 | `components/` | ESP-IDF components shared by apps, only once a second app needs them |
 | `docs/KNOWLEDGE_BASE.md` | facts about the board, shared by every app |
 | `docs/FLASH_MAP.md` | the flash contract every app keeps |

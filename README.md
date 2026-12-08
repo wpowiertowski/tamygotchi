@@ -1,6 +1,6 @@
-# tamygotchi
+# Tamygotchi
 
-A lab of single-purpose firmware apps for one board: the Waveshare ESP32-S3-Touch-AMOLED-1.75C. Each app is the only thing on the board while it's flashed: there's no launcher, and switching apps means flashing another one. Apps run on ESP-IDF with as little else as they need.
+Tamygotchi is a lab of single-purpose firmware apps for one board: the Waveshare ESP32-S3-Touch-AMOLED-1.75C. Each app is the only thing on the board while it's flashed: there's no launcher, and switching apps means flashing another one. Apps run on ESP-IDF with as little else as they need.
 
 ## The board
 
@@ -10,7 +10,7 @@ ESP32-S3R8 (8 MB octal PSRAM), 32 MB flash, a 1.75" 466 × 466 round AMOLED (CO5
 
 | App | Kind | Status | What |
 |---|---|---|---|
-| [`muse`](apps/muse/README.md) | muse-overlay | M4 done on the board | Tamygotchi: a Muse companion with push-to-talk, an overlay on Meta's Muse Gadget SDK |
+| [`muse`](apps/muse/README.md) | muse-overlay | M4 done on the board | A Muse companion with push-to-talk and Tamy, its pixel character; an overlay on Meta's Muse Gadget SDK |
 | [`_template`](apps/_template/README.md) | idf | builds | The smallest ESP-IDF app for the board; `tools/lab new` copies it |
 
 How apps are laid out, and how to add one: [`apps/README.md`](apps/README.md).

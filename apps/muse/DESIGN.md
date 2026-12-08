@@ -1,6 +1,6 @@
-# Tamygotchi: Muse Gadget Design
+# muse: Muse Gadget design
 
-A Tamagotchi-style Muse companion on the Waveshare ESP32-S3-Touch-AMOLED-1.75C, built on Meta's official **Muse Gadget SDK**.
+Tamygotchi's Muse app: a Tamagotchi-style Muse companion on the Waveshare ESP32-S3-Touch-AMOLED-1.75C, built on Meta's official **Muse Gadget SDK**.
 
 Status (2026-11-28): the SDK is a pinned submodule, the firmware with Tamy and the overlay builds for the 1.75C on ESP-IDF v6.0.3, and Tamy runs in the SDK's simulator as the 1.75C. On the board: flashed, paired with the Muse iPhone app, push-to-talk works (M1), and the M2 probe showed background activity reaches the gadget (§3.1). The board shipped with Waveshare's factory demo (ESP-Brookesia, IDF v5.5.5); a full flash backup was taken before the first flash and is kept outside the repo. Status tags are the same as in `KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or third-party, [A] assumption.
 

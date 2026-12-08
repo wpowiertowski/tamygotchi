@@ -1,6 +1,6 @@
 # apps
 
-One directory per app. Each app is a complete firmware for the Waveshare 1.75C and the only thing on the board while it's flashed. `tools/lab <app> <command>` runs any of them; `tools/lab list` lists them (names starting with `_` are skipped).
+One directory per app of Tamygotchi, the lab. Each app is a complete firmware for the Waveshare 1.75C and the only thing on the board while it's flashed. `tools/lab <app> <command>` runs any of them; `tools/lab list` lists them (names starting with `_` are skipped).
 
 ## The app contract
 
@@ -11,7 +11,7 @@ Every `apps/<name>/` has:
   ```sh
   APP_NAME=muse                 # the directory's name
   APP_KIND=muse-overlay         # muse-overlay | idf
-  APP_DESC="Tamygotchi: Muse companion with push-to-talk"
+  APP_DESC="Muse companion with push-to-talk and Tamy"
   APP_IDF=v6.0.3                # the ESP-IDF it builds with
   APP_TARGET=esp32s3
   APP_BOARD=waveshare-s3-175c

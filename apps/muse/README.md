@@ -1,9 +1,9 @@
-# muse: Tamygotchi
+# muse
 
-A Tamagotchi-style Muse companion for the Waveshare ESP32-S3-Touch-AMOLED-1.75C: push-to-talk with Muse, replies as captions, Tamy the pixel character, Muse's background activity on the face, and Muse's own messages (a scheduled brief) on the gadget. It's an overlay on Meta's [Muse Gadget SDK](https://gadgets.muse.ai), pinned as a submodule at `third_party/muse-gadget-sdk`.
+Tamygotchi's Muse app: a Tamagotchi-style Muse companion for the Waveshare ESP32-S3-Touch-AMOLED-1.75C: push-to-talk with Muse, replies as captions, Tamy the pixel character, Muse's background activity on the face, and Muse's own messages (a scheduled brief) on the gadget. It's an overlay on Meta's [Muse Gadget SDK](https://gadgets.muse.ai), pinned as a submodule at `third_party/muse-gadget-sdk`.
 
 - Design, decisions and milestones: [`DESIGN.md`](DESIGN.md)
-- The lab and its other apps: [`../../README.md`](../../README.md)
+- Tamygotchi, the lab, and its other apps: [`../../README.md`](../../README.md)
 
 ## Setup
 

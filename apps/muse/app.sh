@@ -1,5 +1,6 @@
 #!/bin/bash
-# Tamygotchi: the Muse Gadget SDK with our overlay. Run it through the lab:
+# muse, Tamygotchi's Muse app: the Muse Gadget SDK with our overlay. Run it
+# through the lab:
 #
 #   tools/lab muse help
 #
