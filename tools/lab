@@ -1,0 +1,134 @@
+#!/bin/bash
+# The lab's one entry point: single-purpose firmware apps for the Waveshare
+# ESP32-S3-Touch-AMOLED-1.75C, one per directory in apps/. Each app is the
+# only thing on the board while it's flashed; there is no launcher.
+#
+#   tools/lab list                     the apps (names starting with _ are skipped)
+#   tools/lab list --ci-json           JSON array of the ESP-IDF apps CI builds (APP_CI=1)
+#   tools/lab setup [idf]              host tools and .venv; ESP-IDF v6.0.3 with `idf`;
+#                                      then each app's own setup
+#   tools/lab new <name>               a new ESP-IDF app from apps/_template
+#   tools/lab <app> <command> [args]   runs apps/<app>/app.sh (`tools/lab <app> help`)
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+
+# A token on the command line lands in shell history: refuse it, for every app
+# (never echo it).
+for a in "$@"; do
+    case $a in
+        mgst_*) die "don't pass the SDK token as an argument (it's now in your shell history: remove it there).
+Run 'tools/lab muse token' and paste it at the prompt, or: pbpaste | tools/lab muse token" ;;
+    esac
+done
+
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# apps/<name>/ directories with an app.env, in name order.
+app_dirs() {
+    local d
+    for d in "$here"/apps/*/; do
+        [ -f "$d/app.env" ] && basename "$d"
+    done
+}
+
+# One field of an app's app.env, read in a subshell.
+app_field() {
+    (
+        # shellcheck source=/dev/null
+        . "$here/apps/$1/app.env"
+        eval "printf '%s' \"\${$2:-}\""
+    )
+}
+
+list() {
+    local n
+    if [ "${1:-}" = --ci-json ]; then
+        # The ESP-IDF apps for CI's matrix, the template included; Muse has
+        # jobs of its own (the SDK builds it, not idf.py on apps/muse).
+        local first=1
+        printf '['
+        for n in $(app_dirs); do
+            [ "$(app_field "$n" APP_KIND)" = idf ] && [ "$(app_field "$n" APP_CI)" = 1 ] || continue
+            [ $first = 1 ] || printf ','
+            printf '"%s"' "$n"
+            first=0
+        done
+        printf ']\n'
+        return
+    fi
+    [ $# -eq 0 ] || die "list takes --ci-json or nothing"
+    for n in $(app_dirs); do
+        [[ $n == _* ]] && continue
+        printf '%-12s %-12s %s\n' "$n" "$(app_field "$n" APP_KIND)" "$(app_field "$n" APP_DESC)"
+    done
+}
+
+setup() {
+    if command -v brew >/dev/null 2>&1; then
+        echo "== Homebrew: cmake ninja dfu-util python3"
+        brew install cmake ninja dfu-util python3
+    fi
+
+    echo "== .venv from requirements.txt"
+    [ -x "$here/.venv/bin/python3" ] || python3 -m venv "$here/.venv"
+    "$here/.venv/bin/python3" -m pip install --quiet --upgrade pip
+    "$here/.venv/bin/python3" -m pip install --quiet -r "$here/requirements.txt"
+
+    if [ "${1:-}" = idf ]; then
+        echo "== ESP-IDF v6.0.3 in $LAB_IDF (tools in $IDF_TOOLS_PATH)"
+        if [ ! -d "$LAB_IDF" ]; then
+            mkdir -p "$(dirname "$LAB_IDF")"
+            git clone -b v6.0.3 --recursive --shallow-submodules --depth 1 \
+                https://github.com/espressif/esp-idf.git "$LAB_IDF"
+        fi
+        "$LAB_IDF/install.sh" esp32s3
+    fi
+
+    local n
+    for n in $(app_dirs); do
+        "$here/apps/$n/app.sh" setup
+    done
+
+    echo
+    echo "Ready. Next:"
+    echo "  tools/lab list"
+    [ -f "$LAB_IDF/export.sh" ] && echo "  tools/lab <app> build" ||
+        echo "  tools/lab setup idf         # ESP-IDF, for firmware builds"
+}
+
+# A new ESP-IDF app from apps/_template. The name is also the project's, its
+# NVS namespace's and its build directory's, so: lowercase letters, digits and
+# _, starting with a letter, 15 characters at most (NVS's limit).
+new() {
+    local name=${1:-}
+    [ -n "$name" ] || die "usage: tools/lab new <name>"
+    [[ $name =~ ^[a-z][a-z0-9_]{0,14}$ ]] ||
+        die "app names are lowercase letters, digits and _, start with a letter, 15 characters at most"
+    local dst=$here/apps/$name
+    [ ! -e "$dst" ] || die "apps/$name exists"
+    cp -R "$here/apps/_template" "$dst"
+    rm -rf "$dst/managed_components" "$dst/build"
+    # The template names itself _template where the new app's name goes.
+    local f
+    for f in app.env CMakeLists.txt main/main.c README.md DESIGN.md; do
+        [ -f "$dst/$f" ] || continue
+        sed -i.bak "s/_template/$name/g" "$dst/$f" && rm -f "$dst/$f.bak"
+    done
+    sed -i.bak "s/^APP_DESC=.*/APP_DESC=\"$name: describe me\"/" "$dst/app.env" && rm -f "$dst/app.env.bak"
+    echo "created apps/$name from apps/_template"
+    echo "  tools/lab $name build"
+    echo "  edit apps/$name/app.env (APP_DESC), README.md and DESIGN.md"
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case $cmd in
+    help|-h|--help) usage ;;
+    list) list "$@" ;;
+    setup) setup "$@" ;;
+    new) new "$@" ;;
+    *)
+        [ -x "$here/apps/$cmd/app.sh" ] || { usage >&2; die "no app '$cmd' (tools/lab list)"; }
+        exec "$here/apps/$cmd/app.sh" "$@"
+        ;;
+esac

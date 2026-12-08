@@ -1,0 +1,29 @@
+# The 1.75C's hardware, as the Muse SDK sets it (esp32/sdkconfig.defaults and
+# esp32/devices/sdkconfig.muse-waveshare-s3-175c at 440e06f), and the lab's
+# flash contract (docs/FLASH_MAP.md). Only hardware: no Muse, BLE or power
+# management settings.
+CONFIG_IDF_TARGET="esp32s3"
+
+# 32 MB flash, QIO at 80 MHz
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
+
+# 8 MB octal PSRAM in the S3R8, at 80 MHz
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# Caches, as the SDK's board profile has them
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# The lab's partition table, at Muse's offset
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
+
+# Logs over the native USB (USB Serial/JTAG), the board's only port
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

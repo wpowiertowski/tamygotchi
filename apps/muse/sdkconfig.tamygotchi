@@ -1,5 +1,5 @@
 # Tamygotchi overlay, applied after the SDK's board profile
-# (devices/sdkconfig.muse-waveshare-s3-175c) by tools/build.sh.
+# (devices/sdkconfig.muse-waveshare-s3-175c) by tools/lab muse build.
 # Keep this small: only what Tamygotchi changes on top of the stock gadget.
 # Never put the SDK token here: pass it over serial (>sdk_token=mgst_...).
 
@@ -8,10 +8,10 @@
 CONFIG_MUSE_REPLY_NOTIFY=y
 
 # Muse's background activity on the face, and the chat subscription kept open
-# for it: on USB always, on battery while Muse is busy (tamy/patches/0003, M4).
+# for it: on USB always, on battery while Muse is busy (apps/muse/patches/0003, M4).
 CONFIG_TAMY_ACTIVITY=y
 
 # Messages Muse starts on its own (a scheduled brief) shown like a late reply:
 # captions, wake and ping. Replies to requests from the phone stay off
-# (tamy/patches/0004).
+# (apps/muse/patches/0004).
 CONFIG_TAMY_MUSE_MESSAGES=y

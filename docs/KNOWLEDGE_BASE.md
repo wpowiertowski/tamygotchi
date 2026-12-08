@@ -17,7 +17,7 @@ Every fact carries a status:
 | Framework | ESP-IDF (FreeRTOS) | Only framework with a vendor BSP for this board. Wi-Fi and BLE stacks need an RTOS. |
 | Language | C for drivers and board glue, C++ allowed for application code | BSP, LVGL and all chip drivers are C. ESP-IDF builds C and C++ side by side. |
 | UI | LVGL via the vendor BSP | The BSP already brings it in. |
-| Firmware base | Meta's Muse Gadget ESP32 SDK (`facebookincubator/muse-gadget-sdk`, `esp32/`) | Official SDK with a ready profile for this exact board (`devices/sdkconfig.muse-waveshare-s3-175c`): avatar UI, push-to-talk, captions, settings, battery [V]. See `MUSE_WIDGET_DESIGN.md`. |
+| Firmware base | Meta's Muse Gadget ESP32 SDK (`facebookincubator/muse-gadget-sdk`, `esp32/`) | Official SDK with a ready profile for this exact board (`devices/sdkconfig.muse-waveshare-s3-175c`): avatar UI, push-to-talk, captions, settings, battery [V]. See `apps/muse/DESIGN.md`. 2026-12-07: per app, in the lab: the `muse` app is the SDK; other apps are plain ESP-IDF projects on the vendor BSP, started from `apps/_template`. |
 | ESP-IDF version | **v6.0.3**, pinned | The Muse SDK states "Other versions aren't supported" and its CI builds with `espressif/idf:v6.0.3` [V]. Replaces the earlier v5.5.x choice (2026-11-29). |
 | Host | macOS, EIM via Homebrew | Espressif's documented install route. |
 | Editor | VS Code + ESP-IDF extension (optional) | Waveshare's recommendation; `idf.py` on the command line is enough. |
@@ -203,7 +203,7 @@ Python 3.10 is the minimum for ESP-IDF [V].
 
 ### 4.2 Project bootstrap
 
-**Superseded for the Muse gadget:** build the Muse SDK's `esp32/` project instead (`MUSE_WIDGET_DESIGN.md` section 6). The steps below are only for a standalone BSP project, and need `idf >=6.0` in place of the 5.5 pins.
+**2026-12-07, the lab:** the Muse app builds with `tools/lab muse build` (`apps/muse/DESIGN.md` §6). A standalone app starts with `tools/lab new <name>`, which copies `apps/_template`: this bootstrap already done, with `idf: ">=6.0"` and the BSP `^3.0.0`. The steps below are what it replaces.
 
 ```bash
 idf.py create-project amoled175c-app
@@ -232,7 +232,7 @@ The ESP32-S3 has a built-in USB Serial/JTAG controller. If the Type-C port is wi
 
 ## 5. Repository layout (proposed)
 
-**Superseded** by `MUSE_WIDGET_DESIGN.md` section 6, where the Muse SDK is the firmware project. Kept for a standalone BSP project; its `idf` pin must become `>=6.0`.
+**2026-12-07: done as the lab.** An app is `apps/<name>/` (`apps/README.md`), started from `apps/_template`, which has this layout with `idf: ">=6.0"`, its `sdkconfig` generated in `build/<name>/`, and the partition table of the lab's flash contract (`docs/FLASH_MAP.md`). The proposal below is kept as it was.
 
 ```
 .
@@ -272,7 +272,7 @@ dependencies:
 
 ### 5.1 `sdkconfig.defaults` starting point
 
-All [A]. Diff against the vendor example's `sdkconfig` before trusting it.
+All [A] as first written. 2026-12-07: `apps/_template/sdkconfig.defaults` takes the board's lines from the Muse SDK's profile for it instead (32 MB QIO 80 MHz flash, octal PSRAM at 80 MHz, the caches), with the table at 0x10000 [V]: it builds on v6.0.3; on the board, untested.
 
 ```
 CONFIG_IDF_TARGET="esp32s3"

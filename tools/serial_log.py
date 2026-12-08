@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Record a board's serial log to a file, without resetting it.
+"""Record a board's serial log to a file, redacted, across resets.
 
-    tools/serial_log.py PORT OUT.log [--hours H]
+    tools/serial_log.py PORT OUT.log [--hours H] [--key REGEX]
 
-Opens PORT at 115200 with DTR/RTS low (no reset), appends every line to
-OUT.log, and keeps going across board resets and USB re-plugs until H hours
-(default 1) have passed. Each line is redacted on the way in: SDK tokens
-(mgst_...) and Wi-Fi network names never reach the file. Lines from the
-Tamygotchi probe and activity log, and connection changes, also go to
-OUT.key.log for a quick read. Needs pyserial (.venv).
+Opens PORT at 115200 with DTR/RTS low, appends every line to OUT.log, and
+keeps going across board resets and USB re-plugs until H hours (default 1)
+have passed. (On the 1.75C, opening the port resets the board anyway: its USB
+Serial/JTAG treats an open as a reset.) Each line is redacted on the way in:
+SDK tokens (mgst_...) and Wi-Fi network names never reach the file. Lines
+matching --key (default: boots and errors) also go to OUT.key.log, with the
+time, for a quick read; an app passes its own (tools/lab muse log adds the
+Tamygotchi probe, activity and connection lines). Needs pyserial (.venv).
 """
 import argparse
 import re
@@ -19,8 +21,7 @@ import serial
 
 TOKEN = re.compile(r"mgst_[A-Za-z0-9_-]+")
 SSID = re.compile(r"(saved network|first:|ssid[=:]?|SSID[=:]?)\s*\"?[^\s,\")]+")
-KEY = re.compile(r"tamy\.(activity|probe)|muse_chat_session: (disconnect|connected)|"
-                 r"link\.heartbeat|link\.main: boot|E \(|Guru|panic|abort")
+DEFAULT_KEY = r"boot:|E \(|Guru|panic|abort"
 
 
 def clean(line: str) -> str:
@@ -41,7 +42,9 @@ def main():
     ap.add_argument("port")
     ap.add_argument("out")
     ap.add_argument("--hours", type=float, default=1.0)
+    ap.add_argument("--key", default=DEFAULT_KEY, help="regex for OUT.key.log (default: boots and errors)")
     a = ap.parse_args()
+    key = re.compile(a.key)
     key_path = re.sub(r"\.log$", "", a.out) + ".key.log"
     end = time.time() + a.hours * 3600
     s = None
@@ -67,7 +70,7 @@ def main():
             for raw in lines:
                 t = clean(raw.decode("utf-8", "replace").replace("\r", "")).rstrip()
                 f.write(t + "\n")
-                if KEY.search(t):
+                if key.search(t):
                     k.write(time.strftime("%H:%M:%S ") + t + "\n")
         for out in (f, k):
             out.write(f"--- serial_log: ended {time.strftime('%Y-%m-%d %H:%M:%S %Z')} ---\n")

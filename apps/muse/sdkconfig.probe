@@ -1,0 +1,3 @@
+# Tamygotchi M2 probe, on top of sdkconfig.tamygotchi: TAMY_PROBE=1 tools/lab muse build
+# Logs every /chat/subscribe event as "tamy.probe" (apps/muse/patches/0002).
+CONFIG_TAMY_EVENT_PROBE=y
