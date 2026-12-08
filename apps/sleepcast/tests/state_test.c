@@ -28,14 +28,15 @@ static unsigned run(sc_state_t *s, uint32_t *t, uint32_t until)
     return act;
 }
 
-static void start_stop_by_press(void)
+static void play_then_stop(void)
 {
     sc_state_t s;
     uint32_t t = 1000;
     sc_state_init(&s, &CFG, t);
     CHECK(s.mode == SC_IDLE);
 
-    unsigned a = sc_state_step(&s, SC_EV_PRESS, t);
+    CHECK(sc_state_step(&s, SC_EV_STOP, t) == 0 && s.mode == SC_IDLE);   /* stop when idle: nothing */
+    unsigned a = sc_state_step(&s, SC_EV_PLAY, t);
     CHECK(a == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
     CHECK(s.mode == SC_WAKE && s.glyph && s.glyph_count == 1);
 
@@ -50,17 +51,21 @@ static void start_stop_by_press(void)
     CHECK(run(&s, &t, 60000) == 0);
     CHECK(s.mode == SC_PLAYING);
 
-    /* A second press stops it: glyph again, fade out, then stop and dark. */
-    a = sc_state_step(&s, SC_EV_PRESS, t);
-    CHECK(a == (SC_ACT_GLYPH_ON | SC_ACT_FADE_OUT));
-    CHECK(s.mode == SC_FADE_OUT && s.glyph_count == 2);
-    uint32_t pressed = t;
-    a = run(&s, &t, pressed + 2950);
+    /* Play again while playing: only the moon; the story goes on. */
+    a = sc_state_step(&s, SC_EV_PLAY, t);
+    CHECK(a == SC_ACT_GLYPH_ON && s.mode == SC_PLAYING && s.glyph_count == 2);
+
+    /* Stop: fade out, then stop; the moon stays its time, then dark. */
+    a = sc_state_step(&s, SC_EV_STOP, t += 1000);
+    CHECK(a == SC_ACT_FADE_OUT && s.mode == SC_FADE_OUT);
+    uint32_t stopped = t;
+    a = run(&s, &t, stopped + 2950);
     CHECK(a == 0 && s.mode == SC_FADE_OUT);
-    a = run(&s, &t, pressed + 3100);
+    a = run(&s, &t, stopped + 3100);
     CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
-    a = run(&s, &t, pressed + 5100);
+    a = run(&s, &t, stopped - 1000 + 5100);
     CHECK(a == SC_ACT_PANEL_OFF);
+    CHECK(sc_state_step(&s, SC_EV_STOP, t) == 0);   /* stop again: nothing */
 }
 
 static void story_ends_by_itself(void)
@@ -68,7 +73,7 @@ static void story_ends_by_itself(void)
     sc_state_t s;
     uint32_t t = 0;
     sc_state_init(&s, &CFG, t);
-    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_PLAY, t);
     sc_state_step(&s, SC_EV_STARTED, t += 100);
     run(&s, &t, 600000);   /* ten minutes of story */
 
@@ -89,35 +94,39 @@ static void taps(void)
     sc_state_init(&s, &CFG, t);
     CHECK(sc_state_step(&s, SC_EV_TAP, t) == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
     sc_state_step(&s, SC_EV_STARTED, t += 100);
-    /* ...but never stops one. */
-    CHECK(sc_state_step(&s, SC_EV_TAP, t += 100) == 0 && s.mode == SC_PLAYING);
+    /* ...but never stops one: it brings the moon back. */
+    CHECK(sc_state_step(&s, SC_EV_TAP, t += 100) == SC_ACT_GLYPH_ON && s.mode == SC_PLAYING);
 
-    /* Without tap_to_play, a tap does nothing. */
+    /* Without tap_to_play, a tap only shows the moon. */
     sc_config_t no_tap = CFG;
     no_tap.tap_to_play = false;
     sc_state_init(&s, &no_tap, t);
-    CHECK(sc_state_step(&s, SC_EV_TAP, t) == 0 && s.mode == SC_IDLE);
+    CHECK(sc_state_step(&s, SC_EV_TAP, t) == SC_ACT_GLYPH_ON && s.mode == SC_IDLE);
+    CHECK(sc_state_step(&s, SC_EV_PLAY, t += 10) == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
 }
 
-static void presses_while_starting_and_stopping(void)
+static void buttons_while_starting_and_stopping(void)
 {
     sc_state_t s;
     uint32_t t = 0;
     sc_state_init(&s, &CFG, t);
 
-    /* Pressed again before the player started: stop. */
-    sc_state_step(&s, SC_EV_PRESS, t);
-    CHECK(sc_state_step(&s, SC_EV_PRESS, t += 200) == (SC_ACT_GLYPH_ON | SC_ACT_FADE_OUT));
+    /* Play again before the player started: the moon; still starting. */
+    sc_state_step(&s, SC_EV_PLAY, t);
+    CHECK(sc_state_step(&s, SC_EV_PLAY, t += 100) == SC_ACT_GLYPH_ON && s.mode == SC_WAKE);
+    /* Stop before the player started: stop. */
+    CHECK(sc_state_step(&s, SC_EV_STOP, t += 100) == SC_ACT_FADE_OUT);
     CHECK(s.mode == SC_FADE_OUT);
 
-    /* Pressed while fading out: seen (the glyph), still stopping. */
-    CHECK(sc_state_step(&s, SC_EV_PRESS, t += 1000) == SC_ACT_GLYPH_ON);
+    /* Play or stop while fading out: the moon, or nothing; still stopping. */
+    CHECK(sc_state_step(&s, SC_EV_PLAY, t += 1000) == SC_ACT_GLYPH_ON);
+    CHECK(sc_state_step(&s, SC_EV_STOP, t += 10) == 0);
     CHECK(s.mode == SC_FADE_OUT);
     run(&s, &t, 200 + 3100);
     CHECK(s.mode == SC_IDLE);
 
     /* A story shorter than its fade, ending before it started. */
-    sc_state_step(&s, SC_EV_PRESS, t += 10000);
+    sc_state_step(&s, SC_EV_PLAY, t += 10000);
     CHECK(sc_state_step(&s, SC_EV_STORY_END, t += 10) == SC_ACT_FADE_OUT && s.mode == SC_FADE_OUT);
 }
 
@@ -126,8 +135,8 @@ static void errors(void)
     sc_state_t s;
     uint32_t t = 0;
     const sc_event_t lead_in[][2] = {
-        { SC_EV_PRESS, SC_EV_TICK },      /* WAKE */
-        { SC_EV_PRESS, SC_EV_STARTED },   /* PLAYING */
+        { SC_EV_PLAY, SC_EV_TICK },      /* WAKE */
+        { SC_EV_PLAY, SC_EV_STARTED },   /* PLAYING */
     };
     for (unsigned i = 0; i < 2; i++) {
         sc_state_init(&s, &CFG, t);
@@ -140,9 +149,9 @@ static void errors(void)
 
     /* While fading out. */
     sc_state_init(&s, &CFG, t);
-    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_PLAY, t);
     sc_state_step(&s, SC_EV_STARTED, t += 10);
-    sc_state_step(&s, SC_EV_PRESS, t += 10);
+    sc_state_step(&s, SC_EV_STOP, t += 10);
     CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) & SC_ACT_STOP);
     CHECK(s.mode == SC_IDLE);
 
@@ -163,13 +172,13 @@ static void clock_wraps(void)
     sc_state_t s;
     uint32_t t = 0xFFFFF000u;   /* 4 s before the 32-bit millisecond clock wraps */
     sc_state_init(&s, &CFG, t);
-    sc_state_step(&s, SC_EV_PRESS, t);
+    sc_state_step(&s, SC_EV_PLAY, t);
     sc_state_step(&s, SC_EV_STARTED, t += 100);
     unsigned a = run(&s, &t, 0xFFFFF000u + 5100);   /* past the wrap */
     CHECK(a == SC_ACT_PANEL_OFF);
-    sc_state_step(&s, SC_EV_PRESS, t);
-    uint32_t pressed = t;
-    a = run(&s, &t, pressed + 3100);
+    sc_state_step(&s, SC_EV_STOP, t);
+    uint32_t stopped = t;
+    a = run(&s, &t, stopped + 3100);
     CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
 }
 
@@ -178,15 +187,16 @@ static void names(void)
     CHECK(sc_mode_name(SC_FADE_OUT)[0] == 'f');
     CHECK(sc_mode_name((sc_mode_t)99)[0] == '?');
     CHECK(sc_event_name(SC_EV_TICK)[0] == 't');
+    CHECK(sc_event_name(SC_EV_STOP)[1] == 't');
     CHECK(sc_event_name((sc_event_t)99)[0] == '?');
 }
 
 int main(void)
 {
-    start_stop_by_press();
+    play_then_stop();
     story_ends_by_itself();
     taps();
-    presses_while_starting_and_stopping();
+    buttons_while_starting_and_stopping();
     errors();
     stray_player_events();
     clock_wraps();

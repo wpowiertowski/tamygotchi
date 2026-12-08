@@ -1,8 +1,8 @@
 /*
  * sleepcast's console over the USB Serial/JTAG port: lines `>cmd` or
  * `>cmd=value`, answered `@<cmd> ok ...` or `@<cmd> error <why>`.
- * S1/S2 bring-up commands now (`>status`, `>tone`, `>flashtest`); the parent's
- * (`>list`, `>next=`, `>vol_max=`, `>play`, `>stop`) come in S5.
+ * `>play` and `>stop` as the buttons; `>list` the stories; and bring-up's
+ * `>status`, `>flashtest`, `>power`, `>cpu`, `>pm`.
  */
 #pragma once
 
@@ -12,7 +12,9 @@
 typedef enum {
     SC_CMD_NONE,
     SC_CMD_STATUS,
-    SC_CMD_TONE,        /* as a press would: start (the S1 tone) or stop */
+    SC_CMD_PLAY,        /* as BOOT: a story at random (the tone with none), or the moon */
+    SC_CMD_STOP,        /* as PWR: fade out what's playing */
+    SC_CMD_LIST,        /* the stories on the board */
     SC_CMD_FLASHTEST,   /* S2 */
     SC_CMD_POWER,       /* the chip's temperature, USB, battery, charger */
     SC_CMD_CPU,         /* each task's share of the CPU since boot */

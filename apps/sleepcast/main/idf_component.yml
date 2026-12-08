@@ -3,3 +3,8 @@ dependencies:
   # The board's BSP: display (CO5300), touch, codecs, PMIC. Proven
   # on ESP-IDF v6.0.3.
   waveshare/esp32_s3_touch_amoled_1_75c: "^3.0.0"
+  # Stories: MP3 decoding, and the LittleFS they live on (S3).
+  espressif/esp_audio_codec: "^2.7"
+  joltwallet/littlefs: "^1.23"
+  # stories.json
+  espressif/cjson: "~1.7"

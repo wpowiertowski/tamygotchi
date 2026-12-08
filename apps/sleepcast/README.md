@@ -1,13 +1,13 @@
 # sleepcast
 
-A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-1.75C. When she wakes in the night, she presses the bottom button (BOOT) and one children's sleep story plays, quietly and in the dark, then stops. A second press stops it early. No parent, no phone, no screen glow.
+A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-1.75C. When she wakes in the night, she presses the bottom button (BOOT), or taps the screen, and one children's sleep story, picked at random, plays quietly in the dark, then stops. The top button (PWR) stops it early. No parent, no phone, no screen glow.
 
 - Requirements, decisions, milestones: [`DESIGN.md`](DESIGN.md)
 - The lab and its other apps: [`../../README.md`](../../README.md)
 
 ## Status
 
-S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) and a pixel-art moon that fills the screen and glows slowly in dim amber for a minute; a second press stops it; flash above 16 MB is tested. To see the moon on the computer: `tools/lab sleepcast test`, then `build/sleepcast-tests/moon_test moon.ppm`. Stories come in S3 (DESIGN.md, milestones).
+S0 to S4: the app boots to a black screen. BOOT or a tap plays a story at random (never the last one twice), fading in, with a pixel-art moon that fills the screen and glows slowly in dim amber for a minute; while it plays, BOOT or a tap only brings the moon back. PWR fades it out. With no stories on the board, BOOT plays a 2 s test tone instead. To see the moon on the computer: `tools/lab sleepcast test`, then `build/sleepcast-tests/moon_test moon.ppm`. Next, S5: the owner listens and tunes the volume (DESIGN.md, milestones).
 
 ## Commands
 
@@ -15,12 +15,15 @@ S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stan
 tools/lab sleepcast build
 tools/lab sleepcast test      # host tests (the state machine) under ASan and UBSan
 tools/lab sleepcast flash     # over sleepcast: keeps the stories; from another app: --wipe (ask first)
+tools/lab sleepcast stories ~/Stories    # re-encode a folder of audio and write it to the board
 tools/lab sleepcast monitor
 ```
 
-sleepcast owns the whole flash (docs/FLASH_MAP.md): table at 0x8000, `nvs` at 0x9000, the app at 0x10000, `stories` from 0x410000 to the 32 MB end (28 MB, about 2 hours at 32 kbps). `tools/lab sleepcast flash` writes the bootloader, the table and the app, never `nvs` or `stories`; switching the board from another app to sleepcast erases everything first (`--wipe`), so nothing of Muse stays. Stories will get their own command (`tools/lab sleepcast stories <dir>`, S3).
+sleepcast owns the whole flash (docs/FLASH_MAP.md): table at 0x8000, `nvs` at 0x9000, the app at 0x10000, `stories` from 0x410000 to the 32 MB end (28 MB, about 2 hours at 32 kbps). `tools/lab sleepcast flash` writes the bootloader, the table and the app, never `nvs` or `stories`; switching the board from another app to sleepcast erases everything first (`--wipe`), so nothing of Muse stays. Stories have their own command, below.
 
-The console (USB serial, 115200) takes bring-up commands for now: `>status`, `>tone` (as a press), `>flashtest` (S2's test; erases and rewrites four sectors of `stories`), `>power` (die temperature, USB, battery, charger), `>pm` (the clock and time at each power mode since boot), `>cpu` (each task's share since boot).
+The console (USB serial, 115200): `>play` (as BOOT), `>stop` (as PWR), `>list` (the stories), `>status`, and bring-up's `>flashtest` (S2's test; erases and rewrites four sectors of `stories`, so it's refused while stories are on the board), `>power` (die temperature, USB, battery, charger), `>pm` (the clock and time at each power mode since boot), `>cpu` (each task's share since boot).
+
+PWR is also the power chip's key: the firmware sets it so that only a 10 s hold switches the board off.
 
 Power: idle and dark, the CPU runs at 20 MHz and light-sleeps (not while a computer is on USB: the console keeps it awake); a button or a touch wakes it.
 
@@ -28,14 +31,23 @@ Power: idle and dark, the CPU runs at 20 MHz and light-sleeps (not while a compu
 
 DRM-free audio the parent supplies: own recordings, public-domain audiobooks, bought downloads. **Never commit story audio**: `stories/` and `*.mp3`, `*.wav`, `*.aiff` under this app are ignored. For tests, make speech with macOS `say -o story.aiff "…"`.
 
+Put the stories in a folder (anywhere; 4 to 6 is the plan, up to 16), with the board on USB and sleepcast on it:
+
+```sh
+tools/lab sleepcast stories ~/Stories            # [port] when there's more than one
+tools/lab sleepcast stories ~/Stories --pack-only   # just encode, into build/sleepcast-pack/
+```
+
+Any format ffmpeg reads (MP3, M4A/AAC, WAV, FLAC, Ogg, AIFF; video files give their sound) becomes the one the board plays best: MP3, mono, 24 kHz, 32 kbps constant bitrate, every story at the same loudness (−16 LUFS), with no tags. About 2 hours fit at 32 kbps; if they don't, the packer drops to 24 then 16 kbps and says so. The title is the file name with a leading number taken off (`01 - The sleepy owl.m4a` → "The sleepy owl"). Each run replaces all the stories on the board; flashing the firmware keeps them. Needs `brew install ffmpeg`, and `tools/lab setup` for littlefs-python.
+
 ## Options (`main/Kconfig.projbuild`)
 
 | Option | Default | What |
 |---|---|---|
-| `CONFIG_SC_TAP_TO_PLAY` | y | a tap on the screen while idle starts a story too (owner to confirm) |
+| `CONFIG_SC_TAP_TO_PLAY` | y | a tap on the screen while idle starts a story too (owner: yes); off, a tap only shows the moon |
 | `CONFIG_SC_VOLUME_CEILING` | 40 | the loudest a story may play, in percent, until the parent sets it |
 | `CONFIG_SC_FADE_IN_MS` / `CONFIG_SC_FADE_OUT_MS` | 2000 / 3000 | fades in and out |
-| `CONFIG_SC_GLYPH_MS` | 60000 | how long the moon glows after a press or a touch (the owner's minute) |
+| `CONFIG_SC_GLYPH_MS` | 60000 | how long the moon glows after BOOT or a touch (the owner's minute) |
 | `CONFIG_SC_GLOW_MIN` / `CONFIG_SC_GLOW_MAX` | 4 / 14 | the moon's slow glow, as panel brightness in percent |
 | `CONFIG_SC_GLOW_PERIOD_MS` / `CONFIG_SC_GLOW_FADE_MS` | 4000 / 700 | one breath of the glow; its fades in and out |
 | `CONFIG_SC_CPU_MIN_MHZ` | 20 | the CPU clock when idle (40 MHz crystal ÷ a whole number: 40, 20, 13, 10); 240 while the glyph shows or audio plays |

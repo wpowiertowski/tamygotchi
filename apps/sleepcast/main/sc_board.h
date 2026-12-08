@@ -12,8 +12,8 @@
 
 typedef enum {
     SC_BTN_NONE = 0,
-    SC_BTN_BOOT,   /* bottom, GPIO 0, active low: play and stop */
-    SC_BTN_PWR,    /* top, GPIO 3 high while held; also the PMU's power key */
+    SC_BTN_BOOT,   /* bottom, GPIO 0, active low: play (a story when idle, else the moon) */
+    SC_BTN_PWR,    /* top, GPIO 3 high while held: stop; also the PMU's power key (off held 10 s) */
 } sc_button_t;
 
 /* I2C, the PMU check (ALDO1 on for the codecs), the button GPIOs. */

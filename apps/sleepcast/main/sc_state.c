@@ -42,38 +42,34 @@ unsigned sc_state_step(sc_state_t *s, sc_event_t ev, uint32_t now_ms)
         }
     }
 
+    const bool play = ev == SC_EV_PLAY || (ev == SC_EV_TAP && s->cfg.tap_to_play);
+    const bool moon = ev == SC_EV_PLAY || ev == SC_EV_TAP;   /* the moon comes back with either */
+
     switch (s->mode) {
     case SC_IDLE:
-        if (ev == SC_EV_PRESS || (ev == SC_EV_TAP && s->cfg.tap_to_play)) {
+        if (play) {
             act |= glyph_on(s, now_ms) | SC_ACT_NEXT_STORY | SC_ACT_PLAY;
             enter(s, SC_WAKE, now_ms);
+        } else if (moon) {
+            act |= glyph_on(s, now_ms);   /* a tap without tap_to_play: just the moon */
         } else if (ev == SC_EV_STARTED || ev == SC_EV_STORY_END) {
             act |= SC_ACT_STOP;   /* audio with nothing asked for: silence it */
         }
         break;
     case SC_WAKE:
-        if (ev == SC_EV_STARTED) {
-            enter(s, SC_PLAYING, now_ms);
-        } else if (ev == SC_EV_PRESS) {
-            act |= glyph_on(s, now_ms) | SC_ACT_FADE_OUT;   /* changed her mind */
-            enter(s, SC_FADE_OUT, now_ms);
-        } else if (ev == SC_EV_STORY_END) {
-            act |= SC_ACT_FADE_OUT;   /* a story shorter than its fade */
-            enter(s, SC_FADE_OUT, now_ms);
-        }
-        break;
     case SC_PLAYING:
-        if (ev == SC_EV_PRESS) {
-            act |= glyph_on(s, now_ms) | SC_ACT_FADE_OUT;
+        if (ev == SC_EV_STARTED && s->mode == SC_WAKE) {
+            enter(s, SC_PLAYING, now_ms);
+        } else if (ev == SC_EV_STOP || ev == SC_EV_STORY_END) {
+            act |= SC_ACT_FADE_OUT;   /* stopped, or the story is ending (perhaps shorter than its fade) */
             enter(s, SC_FADE_OUT, now_ms);
-        } else if (ev == SC_EV_STORY_END) {
-            act |= SC_ACT_FADE_OUT;
-            enter(s, SC_FADE_OUT, now_ms);
+        } else if (moon) {
+            act |= glyph_on(s, now_ms);   /* the story goes on; the moon comes back */
         }
         break;
     case SC_FADE_OUT:
-        if (ev == SC_EV_PRESS) {
-            act |= glyph_on(s, now_ms);   /* seen, and already stopping */
+        if (moon) {
+            act |= glyph_on(s, now_ms);   /* seen; already stopping */
         } else if (ev == SC_EV_TICK && reached(now_ms, s->mode_ms + s->cfg.fade_out_ms)) {
             act |= SC_ACT_STOP;
             enter(s, SC_IDLE, now_ms);
@@ -96,6 +92,6 @@ const char *sc_mode_name(sc_mode_t mode)
 
 const char *sc_event_name(sc_event_t ev)
 {
-    static const char *const NAMES[] = { "press", "tap", "started", "story_end", "error", "tick" };
+    static const char *const NAMES[] = { "play", "stop", "tap", "started", "story_end", "error", "tick" };
     return (unsigned)ev < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[ev] : "?";
 }

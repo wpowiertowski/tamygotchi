@@ -2,14 +2,16 @@
  * sleepcast's state machine: plain C, no ESP-IDF headers, so it runs on the
  * host under the sanitizers (tests/state_test.c).
  *
- *   IDLE ──press/tap──► WAKE (glyph on, next story, play) ──started──► PLAYING
- *   PLAYING ──press──► FADE_OUT (fade_out_ms) ──► IDLE (stopped, dark)
+ *   IDLE ──play/tap──► WAKE (glyph on, pick a story, play) ──started──► PLAYING
+ *   WAKE, PLAYING ──stop──► FADE_OUT (fade_out_ms) ──► IDLE (stopped)
  *   PLAYING ──story ending──► FADE_OUT ──► IDLE
  *   any ──error──► IDLE (stopped; nothing restarts on its own)
  *
- * The caller feeds it events with the time, and carries out the actions it
- * returns: it never touches hardware itself. The glyph comes on with every
- * press and goes off glyph_ms after the last one; with it, the panel.
+ * Play (BOOT, or a tap with tap_to_play) starts a story only when idle;
+ * otherwise it brings the moon back. Stop (PWR) only stops. The caller feeds
+ * it events with the time and carries out the actions it returns: it never
+ * touches hardware itself. The glyph comes on with every play or tap and goes
+ * off glyph_ms after the last one; with it, the panel.
  */
 #pragma once
 
@@ -28,8 +30,9 @@ typedef enum {
 } sc_mode_t;
 
 typedef enum {
-    SC_EV_PRESS,       /* the BOOT button */
-    SC_EV_TAP,         /* a tap on the screen: starts a story only when idle, with tap_to_play */
+    SC_EV_PLAY,        /* BOOT: start a story (idle), else the moon */
+    SC_EV_STOP,        /* PWR: fade out what's playing */
+    SC_EV_TAP,         /* a tap on the screen: as PLAY with tap_to_play, else only the moon */
     SC_EV_STARTED,     /* the player is playing the story */
     SC_EV_STORY_END,   /* the story has fade_out_ms or less left, or has ended */
     SC_EV_ERROR,       /* the player or the store failed */
@@ -39,7 +42,7 @@ typedef enum {
 /* What the caller does, as bits of sc_state_step()'s result, in this order. */
 enum {
     SC_ACT_GLYPH_ON = 1u << 0,    /* panel on, the dim glyph shown (moved a little each time) */
-    SC_ACT_NEXT_STORY = 1u << 1,  /* advance the playlist and save the position */
+    SC_ACT_NEXT_STORY = 1u << 1,  /* pick the story to play (at random, not the last one) */
     SC_ACT_PLAY = 1u << 2,        /* start that story, fading in */
     SC_ACT_FADE_OUT = 1u << 3,    /* fade the audio out over fade_out_ms */
     SC_ACT_STOP = 1u << 4,        /* stop the audio, amp off */

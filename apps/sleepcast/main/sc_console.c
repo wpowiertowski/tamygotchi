@@ -24,7 +24,9 @@ static void handle_line(const char *line)
         sc_cmd_t cmd;
     } CMDS[] = {
         { ">status", SC_CMD_STATUS },
-        { ">tone", SC_CMD_TONE },
+        { ">play", SC_CMD_PLAY },
+        { ">stop", SC_CMD_STOP },
+        { ">list", SC_CMD_LIST },
         { ">flashtest", SC_CMD_FLASHTEST },
         { ">power", SC_CMD_POWER },
         { ">cpu", SC_CMD_CPU },

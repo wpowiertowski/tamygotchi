@@ -7,14 +7,126 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "esp_flash.h"
+#include "esp_littlefs.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 
 static const char *TAG = "sc_store";
 
 #define SECTOR 4096
 #define LOWER_16MB 0x1000000u
+#define LABEL "stories"
+#define BASE "/stories"
+#define MANIFEST_MAX 16384
+
+static sc_story_t s_stories[SC_STORE_MAX];
+static int s_count;
+static int s_last = -1;
+
+/* stories.json: {"version":1,"rate":24000,"kbps":32,"stories":[{"file","title","ms","bytes"}]} */
+static esp_err_t read_manifest(void)
+{
+    FILE *f = fopen(BASE "/stories.json", "r");
+    if (!f) {
+        ESP_LOGW(TAG, "no stories.json: write some with `tools/lab sleepcast stories DIR`");
+        return ESP_ERR_NOT_FOUND;
+    }
+    char *text = malloc(MANIFEST_MAX + 1);
+    size_t n = text ? fread(text, 1, MANIFEST_MAX, f) : 0;
+    fclose(f);
+    if (!text) {
+        return ESP_ERR_NO_MEM;
+    }
+    text[n] = '\0';
+    cJSON *root = cJSON_Parse(text);
+    free(text);
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "stories");
+    const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "version");
+    if (!cJSON_IsArray(list) || !cJSON_IsNumber(version) || version->valueint != 1) {
+        ESP_LOGE(TAG, "stories.json isn't one this firmware reads (version 1, a list of stories)");
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_VERSION;
+    }
+    const cJSON *item;
+    cJSON_ArrayForEach(item, list) {
+        const cJSON *file = cJSON_GetObjectItemCaseSensitive(item, "file");
+        const cJSON *title = cJSON_GetObjectItemCaseSensitive(item, "title");
+        const cJSON *ms = cJSON_GetObjectItemCaseSensitive(item, "ms");
+        if (!cJSON_IsString(file) || strchr(file->valuestring, '/') || !cJSON_IsNumber(ms) || ms->valuedouble <= 0) {
+            ESP_LOGW(TAG, "a story without a file or length: left out");
+            continue;
+        }
+        if (s_count == SC_STORE_MAX) {
+            ESP_LOGW(TAG, "more than %d stories: the rest are left out", SC_STORE_MAX);
+            break;
+        }
+        sc_story_t *st = &s_stories[s_count];
+        if (snprintf(st->path, sizeof(st->path), BASE "/%s", file->valuestring) >= (int)sizeof(st->path)) {
+            ESP_LOGW(TAG, "%s: name too long, left out", file->valuestring);
+            continue;
+        }
+        snprintf(st->title, sizeof(st->title), "%s", cJSON_IsString(title) ? title->valuestring : file->valuestring);
+        st->ms = (uint32_t)ms->valuedouble;
+        s_count++;
+    }
+    cJSON_Delete(root);
+    return s_count ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t sc_store_init(void)
+{
+    const esp_vfs_littlefs_conf_t conf = {
+        .base_path = BASE,
+        .partition_label = LABEL,
+        .read_only = 1,   /* written only from the computer, whole; never formatted here */
+    };
+    esp_err_t err = esp_vfs_littlefs_register(&conf);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "no stories (%s): write some with `tools/lab sleepcast stories DIR`", esp_err_to_name(err));
+        return ESP_ERR_NOT_FOUND;
+    }
+    err = read_manifest();
+    size_t total = 0, used = 0;
+    esp_littlefs_info(LABEL, &total, &used);
+    ESP_LOGI(TAG, "%d stories, %u of %u KB", s_count, (unsigned)(used / 1024), (unsigned)(total / 1024));
+    for (int i = 0; i < s_count; i++) {
+        ESP_LOGI(TAG, "  %d: %s, %u:%02u", i + 1, s_stories[i].title, (unsigned)(s_stories[i].ms / 60000),
+                 (unsigned)(s_stories[i].ms / 1000 % 60));
+    }
+    return err;
+}
+
+int sc_store_count(void)
+{
+    return s_count;
+}
+
+const sc_story_t *sc_store_get(int i)
+{
+    return i >= 0 && i < s_count ? &s_stories[i] : NULL;
+}
+
+int sc_store_pick(void)
+{
+    if (s_count == 0) {
+        return -1;
+    }
+    int i;
+    if (s_count == 1) {
+        i = 0;
+    } else if (s_last < 0) {
+        i = (int)(esp_random() % (uint32_t)s_count);
+    } else {
+        /* Any but the last: one of the other count-1, shifted past it. */
+        i = (int)(esp_random() % (uint32_t)(s_count - 1));
+        i += i >= s_last;
+    }
+    s_last = i;
+    return i;
+}
 
 static uint8_t pattern(uint32_t addr, size_t i)
 {
@@ -102,6 +214,10 @@ esp_err_t sc_store_flash_test(char *why, size_t why_len)
     if (!p) {
         snprintf(why, why_len, "no stories partition");
         return ESP_ERR_NOT_FOUND;
+    }
+    if (esp_littlefs_mounted(LABEL)) {
+        snprintf(why, why_len, "stories are on it: the test would erase parts of them");
+        return ESP_ERR_INVALID_STATE;
     }
     uint32_t chip = 0;
     esp_flash_get_size(NULL, &chip);
