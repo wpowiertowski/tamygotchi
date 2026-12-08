@@ -4,7 +4,7 @@ A bedside story player on the Waveshare ESP32-S3-Touch-AMOLED-1.75C for the owne
 
 Status tags as in `docs/KNOWLEDGE_BASE.md`: [V] verified against a primary source, [S] secondary or sibling board, [A] assumption.
 
-Status (2026-12-07): S0 done (scaffold, state machine, host tests); S1 and S2 need the board.
+Status (2026-12-07): S0 done; S2 done on the board (flash above 16 MB works); S1 on the board, waiting on the owner's look and listen.
 
 ## Requirements (v1)
 
@@ -27,13 +27,13 @@ Status (2026-12-07): S0 done (scaffold, state machine, host tests); S1 and S2 ne
 | Speaker path | ES8311 mono codec → amplifier → built-in speaker; amp enable on GPIO 46 (`BSP_POWER_AMP_IO`) | [V] BSP 3.0.0 header (KB §2.3) |
 | ES8311 DAC | 24-bit, 8 to 96 kHz, 110 dB SNR, −80 dB THD+N | [V] Everest datasheet |
 | I2S default | `bsp_audio_init(NULL)`: 16-bit mono duplex at 22050 Hz; pass your own `i2s_std_config_t` for another rate | [V] KB §2.3 |
-| Codec power | Only DCDC1 (VCC3V3) and ALDO1 (A3V3, the codecs' rail) feed anything; the Muse driver turns the other rails off | [V] Muse board driver |
+| Codec power | Only DCDC1 (VCC3V3) and ALDO1 (A3V3, the codecs' rail) feed anything; the Muse driver turns the other rails off. Read at boot by `sc_board`: DCDC `01`, LDO `01`, so DCDC1 and ALDO1 on and nothing else; the PMU keeps those settings across flashes and wipes, until power is removed | [V] Muse board driver; [V] S1 |
 | PMU | AXP2101; the BSP has no driver for it | [V] KB §2.3 |
 | BOOT button | GPIO 0, active low | [V] Muse board driver |
 | PWR button | GPIO 3, high while held (through a BSS138). It's also the PMU's power key: held long, the PMU cuts power, so PWR isn't the play button | [V] driver; hold time [S] |
 | Buttons in BSP | `BSP_CAPS_BUTTONS 0`: read the GPIOs ourselves | [V] |
 | microSD | None on the 1.75C | [S] comparison table |
-| Flash | 32 MB; Muse uses the first 16 MB only | [V] `partitions_muse.csv` |
+| Flash | 32 MB, all of it this app's while it's on the board (docs/FLASH_MAP.md); above 16 MB reads and writes correctly | [V] S2 |
 | Display | CO5300 466 × 466 round AMOLED: even-aligned update windows, visible area from column 6, check byte order | [V] / [S] KB §7 |
 | Radio | 2.4 GHz Wi-Fi and Bluetooth LE only: no Classic Bluetooth, so no ordinary Bluetooth speakers | [V] |
 
@@ -47,25 +47,27 @@ Status (2026-12-07): S0 done (scaffold, state machine, host tests); S1 and S2 ne
 | Format on the device | MP3, mono, 24 kHz, 32 kbps CBR, loudness-normalised by the packer | `espressif/esp_audio_codec`'s simple decoder takes MP3 streams [V]. Its Opus path takes raw Opus only, not Ogg [V], which would complicate packing. Whether 32 kbps sounds right for voice on this speaker is [A]: the owner listens in S5 |
 | One I2S rate | 24 kHz fixed; the packer resamples everything | One I2S config, no reconfiguring per story |
 | Decoder and output | `esp_audio_codec` (simple decoder) → software gain and fade → `esp_codec_dev` through `bsp_audio_codec_speaker_init()` | Official components [V]; software gain keeps the ceiling and fades independent of codec registers |
-| Storage | LittleFS (`joltwallet/littlefs`, version [A]) in a `stories` partition at 0x1000000, the upper 16 MB, if S2 passes | Survives switching to Muse and back (FLASH_MAP rules 5 and 6). About 70 minutes at 32 kbps: 16 MiB × 8 ÷ 32 000 ≈ 4 190 s, a little less after filesystem overhead |
-| Storage fallback | If S2 fails: `stories` from 0x420000 to 0x1000000 (about 52 minutes). This overlaps Muse's `ota_1` and every Muse partition after it, so the stories must be rewritten after Muse has run | Recorded here and in FLASH_MAP after S2 |
+| Storage | LittleFS (`joltwallet/littlefs`, version [A]) in a `stories` partition at 0x1000000, the upper 16 MB, if S2 passes | Survives switching to Muse and back (FLASH_MAP rules 5 and 6). About 70 minutes at 32 kbps: 16 MiB × 8 ÷ 32 000 ≈ 4 190 s, a little less after filesystem overhead. **Superseded the same day, below** |
+| Storage fallback | If S2 fails: `stories` from 0x420000 to 0x1000000 (about 52 minutes). This overlaps Muse's `ota_1` and every Muse partition after it, so the stories must be rewritten after Muse has run | Not needed: S2 passed |
 | Packing | A host tool: `ffmpeg` transcode and `loudnorm` (start at −23 LUFS integrated, −2 dBTP; tune by ear) → `stories.json` → a LittleFS image with `littlefs-python` (PyPI, [A]) → written at the partition's offset by `tools/lab sleepcast stories <dir>` | Content stays out of the app image and the repo; an explicit data command (FLASH_MAP rule 6) |
 | UI | LVGL through the BSP; black; one dim glyph | R5 |
 | NVS | Namespace `sleepcast` only; never erase NVS | FLASH_MAP rule 2 |
 | Board glue | Buttons, amp and PMU code in `main/sc_board.c` for now | `components/` only gets code when a second app needs it; this is the first candidate for `components/lab_board` |
 | Default volume ceiling | `CONFIG_SC_VOLUME_CEILING=40` (percent) until the parent sets one | A guess [A]: tuned on the real speaker in S5 |
+| **Owner, 2026-12-07: nothing of Muse on the board** | sleepcast is completely separate from Muse: when it's flashed, nothing Muse-related stays. Each lab app owns the whole flash; switching apps erases it (`flash --wipe`); Muse needs its token and pairing again afterwards | The owner's call; replaces the shared-NVS flash contract (docs/FLASH_MAP.md, history) |
+| Layout, from that | ESP-IDF's usual places: table 0x8000, `nvs` 0x9000 (0x6000), `factory` 0x10000 (4 MB), `stories` 0x410000 to 0x2000000 (28 MB, LittleFS) | Nothing to line up with Muse any more. 28 MiB × 8 ÷ 32 000 ≈ 7 300 s: about 2 hours of stories, a little less after filesystem overhead |
 | State machine | `sc_state.c`: events in (press, tap, started, story end, error, tick), actions out (glyph, next story, play, fade out, stop, panel off); it touches no hardware. WAKE waits for the player to confirm the start; the player sends "story end" when a fade's length is left, so the end fades too; a press during a fade only shows the glyph; errors go to IDLE and nothing restarts | Host-testable (R2, R4, R5 timing); the hardware modules stay thin |
 
 ### Partition table
 
 ```
 # Name,   Type, SubType,  Offset,    Size
-nvs,      data, nvs,      0x11000,   0xC000,
-factory,  app,  factory,  0x20000,   4M,
-stories,  data, littlefs, 0x1000000, 16M,
+nvs,      data, nvs,      0x9000,    0x6000,
+factory,  app,  factory,  0x10000,   4M,
+stories,  data, littlefs, 0x410000,  0x1BF0000,
 ```
 
-No `otadata` or `phy_init` (no OTA, no radio). With no `otadata` row the bootloader boots `factory` and ignores the Muse `otadata` still sitting at 0x1D000 [A]: confirmed on the first boot (S1).
+No `otadata` or `phy_init` (no OTA, no radio). The brief's first table (table at 0x10000, `nvs` at Muse's 0x11000, `stories` at 0x1000000) was replaced on 2026-12-07 (decisions). With it, the bootloader booted `factory` while Muse's `otadata` was still at 0x1D000 [V] (S1, before the first wipe).
 
 ## Layout
 
@@ -105,22 +107,19 @@ Lines like Muse's `>sdk_token=` handshake, so they're easy to send from a script
 | # | Goal | Done when |
 |---|---|---|
 | S0 | Scaffold | `tools/lab new sleepcast`; `app.env`, `README.md` and this file filled from the brief; the partition table above; `sc_state` with host tests under ASan and UBSan in CI; builds locally and in CI. **Done** (2026-12-07): builds (0x95d80 bytes, 85% of the 4 MB `factory` free); `tools/lab sleepcast test` passes and catches injected bugs |
-| S1 | Bring-up | On the board: black screen with the dim glyph; BOOT and PWR presses logged, debounced; a 2 s, 440 Hz tone generated in code plays at 24 kHz with the amp enabled, at low volume, with no pop at start or stop. If there's no sound, check ALDO1 is on and record the answer [V] in KB §2.3 |
-| S2 | Flash above 16 MB | On the board: `esp_partition` erase, write, read back and verify a pattern in the first, a middle and the last sector of `stories`. Record the result [V] in FLASH_MAP and here, and pick storage or its fallback |
+| S1 | Bring-up | On the board: black screen with the dim glyph; BOOT and PWR presses logged, debounced; a 2 s, 440 Hz tone generated in code plays at 24 kHz with the amp enabled, at low volume, with no pop at start or stop. If there's no sound, check ALDO1 is on and record the answer [V] in KB §2.3. **In progress** (2026-12-07): flashed (wiped first); boots to black; ALDO1 on [V]; buttons, glyph, tone and pops wait for the owner at the board |
+| S2 | Flash above 16 MB | On the board: `esp_partition` erase, write, read back and verify a pattern in the first, a middle and the last sector of `stories`. Record the result [V] in FLASH_MAP and here, and pick storage or its fallback. **Done** (2026-12-07), twice: `stories` at 0x1000000 (first, middle, last sectors), then the new 0x410000 to 0x2000000 (first, first at 16 MB, middle at 0x1208000, last at 0x1FFF000); each erased, written, read back and erased, the sectors 16 MB below unchanged (no wrap) [V]. Storage: the whole rest of the flash (decisions) |
 | S3 | Story store | `pack_stories.py` and `tools/lab sleepcast stories <dir>`; the device mounts LittleFS and lists the stories at boot. Test content made with macOS `say`, not copyrighted audio |
 | S4 | Playback | One story plays from flash start to finish, with fades and the volume ceiling; a press stops it |
 | S5 | Night UX | R1 to R7 complete; the playlist position persists; the owner listens on the real speaker and approves the bitrate and loudness |
-| S6 | Switching and power | Flash Muse, then sleepcast, then Muse again: does Muse still work without re-sending the token, and are the stories still there? Record both [V]. Measure idle current on battery |
+| S6 | Switching and power | Flash Muse, then sleepcast, then Muse again (each switch with `--wipe`): sleepcast comes up with no Muse data, and Muse comes back after its token and pairing are sent again. Record both [V]. Measure idle current on battery. (Changed 2026-12-07: switching wipes, so Muse no longer keeps its token across a switch) |
 
 ## Open questions
 
 | Item | Notes |
 |---|---|
 | Tap to play | On by default; owner to confirm (R1) |
-| Flash above 16 MB | Reads and writes at 0x1000000 and up on this chip and flash: S2 [A] |
-| Booting without `otadata` | The bootloader boots `factory` with Muse's `otadata` left at 0x1D000: S1 [A] |
-| Muse after sleepcast | Still paired, no token resend, after sleepcast has been flashed: S6 [A] |
-| Codec rail | Whether ALDO1 is on at power-up without a PMU driver, after Muse turned other rails off: S1 [A] |
+| PMU defaults | After a full power-down (battery out, USB off), are DCDC1 and ALDO1 on at boot by the AXP2101's own defaults? `sc_board` switches ALDO1 on if not [A] |
 | PWR hold time | How long a PWR hold takes the PMU to cut power: [S] |
 | Bitrate and loudness | 32 kbps MP3 at −23 LUFS on this speaker: S5, by ear [A] |
 | `littlefs-python`, `joltwallet/littlefs` versions | Pinned in S3 [A] |

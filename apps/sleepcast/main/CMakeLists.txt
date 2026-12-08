@@ -1,2 +1,2 @@
-idf_component_register(SRCS "main.c" "sc_state.c"
+idf_component_register(SRCS "main.c" "sc_state.c" "sc_board.c" "sc_ui.c" "sc_player.c" "sc_store.c" "sc_console.c"
                        INCLUDE_DIRS ".")

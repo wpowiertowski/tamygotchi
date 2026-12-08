@@ -140,6 +140,7 @@ What else the BSP 3.0.0 source shows [V]:
 
 - Capability flags: `BSP_CAPS_BUTTONS 0`, `BSP_CAPS_IMU 0`, `BSP_CAPS_SDCARD 0`; display, touch, audio, speaker and mic are 1. Buttons, IMU and SD card are not wrapped by the BSP.
 - There is no AXP2101 driver or call in the BSP. Battery and charge status need your own driver.
+- AXP2101 rails, read by sleepcast at boot (I2C 0x34, registers 0x80 and 0x90): DCDC `01`, LDO `01`, so only DCDC1 (VCC3V3) and ALDO1 (A3V3, the codecs) on [V] (2026-12-07). The PMU keeps these settings across flashes and chip erases until power is removed; whether they're its power-on defaults is [A].
 - `bsp_audio_init(NULL)` sets up I2S as 16-bit mono duplex at **22050 Hz**. To use a different rate, pass your own `i2s_std_config_t`.
 - I2C defaults to port 1 at 400 kHz; I2S defaults to port 1.
 - The panel init calls `esp_lcd_panel_set_gap(panel, 0x06, 0)`, and `display.h` has `BSP_LCD_BIGENDIAN (0)`.

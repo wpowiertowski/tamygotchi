@@ -7,18 +7,20 @@ A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-
 
 ## Status
 
-S0, the scaffold: the app builds and boots to a black screen; the state machine and its host tests are in. Buttons, the glyph and sound come in S1, stories in flash in S2 and S3 (DESIGN.md, milestones).
+S0 to S2: the app boots to a black screen; BOOT starts a 2 s test tone (the stand-in for a story) with the dim moon glyph, a second press stops it; flash above 16 MB is tested. Stories come in S3 (DESIGN.md, milestones).
 
 ## Commands
 
 ```sh
 tools/lab sleepcast build
 tools/lab sleepcast test      # host tests (the state machine) under ASan and UBSan
-tools/lab sleepcast flash     # replaces whatever app is on the board (Muse too): ask first
+tools/lab sleepcast flash     # over sleepcast: keeps the stories; from another app: --wipe (ask first)
 tools/lab sleepcast monitor
 ```
 
-`tools/lab sleepcast flash` writes the bootloader, the partition table and the app; never NVS or the `stories` partition. Stories will get their own command (`tools/lab sleepcast stories <dir>`, S3).
+sleepcast owns the whole flash (docs/FLASH_MAP.md): table at 0x8000, `nvs` at 0x9000, the app at 0x10000, `stories` from 0x410000 to the 32 MB end (28 MB, about 2 hours at 32 kbps). `tools/lab sleepcast flash` writes the bootloader, the table and the app, never `nvs` or `stories`; switching the board from another app to sleepcast erases everything first (`--wipe`), so nothing of Muse stays. Stories will get their own command (`tools/lab sleepcast stories <dir>`, S3).
+
+The console (USB serial, 115200) takes bring-up commands for now: `>status`, `>tone` (as a press), `>flashtest` (S2's test; erases and rewrites four sectors of `stories`).
 
 ## Stories
 
