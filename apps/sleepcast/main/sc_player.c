@@ -26,17 +26,16 @@ static const char *TAG = "sc_player";
 
 #define RATE 24000
 #define CHUNK 240                /* 10 ms of samples */
-#define RAMP_MS 30               /* the tone's own ramps, and a stop's */
+#define RAMP_MS 30               /* a stop's ramp: quick, but not a click */
 #define SETTLE_MS 120            /* silence after the amp comes on, and before it goes off */
-#define TONE_LEVEL 0.24f         /* about -12 dBFS (owner: 20 % louder than 0.2); under the volume ceiling */
 #define IN_LEN 2048              /* MP3 read from the file at a time: ~0.5 s at 32 kbps */
 #define PCM_LEN 4608             /* decoded PCM; grown if a frame needs more */
 
-typedef enum { CMD_STOP, CMD_TONE, CMD_STORY } cmd_kind_t;
+typedef enum { CMD_STOP, CMD_STORY } cmd_kind_t;
 
 typedef struct {
     cmd_kind_t kind;
-    uint32_t hz, ms;             /* the tone; ms is a story's length too */
+    uint32_t ms;                 /* the story's length */
     char path[SC_STORE_PATH_LEN];
 } cmd_t;
 
@@ -124,38 +123,6 @@ static inline float env_next(env_t *e)
         e->out = fmaxf(0.0f, e->out - e->out_step);
     }
     return in * e->out;
-}
-
-/* Plays the tone; returns early (ramped down) on a stop or at a fade's end. */
-static esp_err_t tone(uint32_t hz, uint32_t ms)
-{
-    const uint32_t total = RATE / 1000 * ms, ramp = RATE / 1000 * RAMP_MS;
-    float phase = 0, step = 2.0f * (float)M_PI * (float)hz / RATE;
-    env_t e = { .in_len = ramp, .out = 1.0f };
-    bool started = false;
-    for (uint32_t i = 0; i < total;) {
-        env_check(&e);
-        for (int k = 0; k < CHUNK; k++, i++) {
-            /* The tone's own ramp out, times the envelope (its ramp in, any fade). */
-            float tail = i >= total ? 0.0f : i >= total - ramp ? (float)(total - i) / ramp : 1.0f;
-            s_buf[k] = (int16_t)(sinf(phase) * tail * env_next(&e) * TONE_LEVEL * 32767.0f);
-            phase += step;
-            if (phase > 2.0f * (float)M_PI) {
-                phase -= 2.0f * (float)M_PI;
-            }
-        }
-        ESP_RETURN_ON_FALSE(esp_codec_dev_write(s_spk, s_buf, sizeof(s_buf)) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG,
-                            "write");
-        if (!started) {
-            started = true;
-            emit(SC_EV_STARTED);
-        }
-        if (e.out <= 0.0f) {
-            return ESP_OK;   /* faded or stopped */
-        }
-    }
-    emit(SC_EV_STORY_END);   /* the state machine fades (nothing left) and stops us */
-    return ESP_OK;
 }
 
 /* Decoded PCM, 16-bit, to mono in place: n frames of ch channels. */
@@ -302,10 +269,7 @@ static void task(void *arg)
         atomic_store(&s_stop, false);
         atomic_store(&s_fade_ms, 0);
         esp_err_t err = open_quietly();
-        if (err == ESP_OK && p.kind == CMD_TONE) {
-            ESP_LOGI(TAG, "tone %u Hz, %u ms, volume %d", (unsigned)p.hz, (unsigned)p.ms, CONFIG_SC_VOLUME_CEILING);
-            err = tone(p.hz, p.ms);
-        } else if (err == ESP_OK) {
+        if (err == ESP_OK) {
             ESP_LOGI(TAG, "story %s, %u s, volume %d", p.path, (unsigned)(p.ms / 1000), CONFIG_SC_VOLUME_CEILING);
             err = story(p.path, p.ms);
         }
@@ -374,12 +338,6 @@ esp_err_t sc_player_init(sc_player_event_fn on_event)
     ESP_RETURN_ON_FALSE(s_cmds, ESP_ERR_NO_MEM, TAG, "queue");
     ESP_RETURN_ON_FALSE(xTaskCreate(task, "sc_player", 8192, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
     return ESP_OK;
-}
-
-void sc_player_play_tone(uint32_t hz, uint32_t ms)
-{
-    const cmd_t c = { .kind = CMD_TONE, .hz = hz, .ms = ms };
-    xQueueSend(s_cmds, &c, 0);
 }
 
 void sc_player_play_story(const char *path, uint32_t ms)

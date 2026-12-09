@@ -12,7 +12,7 @@
 typedef enum {
     SC_CMD_NONE,
     SC_CMD_STATUS,
-    SC_CMD_PLAY,        /* as BOOT: a story at random (the tone with none), or the moon */
+    SC_CMD_PLAY,        /* as BOOT: the round's next story, or the moon */
     SC_CMD_STOP,        /* as PWR: fade out what's playing */
     SC_CMD_LIST,        /* the stories on the board */
     SC_CMD_FLASHTEST,   /* S2 */

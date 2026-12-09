@@ -4,8 +4,8 @@
  *
  * The main loop polls the buttons every 10 ms, collects taps, the player's
  * events and console commands, steps the state machine (sc_state) with them,
- * and carries out its actions. BOOT or a tap: a story at random (a 2 s,
- * 440 Hz test tone if none are on the board); PWR: stop.
+ * and carries out its actions. BOOT or a tap: the round's next story (with
+ * none on the board, only the moon); PWR: stop.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -36,8 +36,6 @@ static const char *TAG = "sleepcast";
 #endif
 
 #define POLL_MS 10
-#define TONE_HZ 440
-#define TONE_MS 2000
 
 static sc_state_t s_state;
 static int s_story = -1;   /* the story picked last */
@@ -92,7 +90,11 @@ static void step(sc_event_t ev)
             ESP_LOGI(TAG, "story %d of %d: %s", s_story + 1, sc_store_count(), st->title);
             sc_player_play_story(st->path, st->ms);
         } else {
-            sc_player_play_tone(TONE_HZ, TONE_MS);   /* no stories yet: the tone says it works */
+            /* No stories: nothing to play, and no test sound. Back to idle;
+             * the moon stays its minute. */
+            ESP_LOGW(TAG, "no stories to play: write some with `tools/lab sleepcast stories DIR`");
+            const sc_event_t err = SC_EV_ERROR;
+            xQueueSend(s_player_events, &err, 0);
         }
     }
     if (act & SC_ACT_FADE_OUT) {
@@ -189,7 +191,7 @@ void app_main(void)
         return;
     }
     if (sc_store_init() != ESP_OK) {
-        ESP_LOGW(TAG, "no stories: BOOT plays the test tone");
+        ESP_LOGW(TAG, "no stories: BOOT only shows the moon");
     }
     if (sc_console_init(wake_main) != ESP_OK) {
         ESP_LOGW(TAG, "no console");
@@ -225,7 +227,7 @@ void app_main(void)
         step(SC_EV_TICK);
         sc_ui_tick(now_ms());
 
-        /* Full speed only while a story (or the tone) is on. With the moon
+        /* Full speed only while a story is on. With the moon
          * only glowing, the CPU stays at its idle clock but polls every
          * 10 ms. Idle and dark, buttons up: it sleeps until a button, a
          * touch, the player or the console wakes it. */
