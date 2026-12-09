@@ -40,6 +40,7 @@ static phase_t s_phase = UI_DARK;
 static uint32_t s_since;     /* when the current phase began */
 static int s_from;           /* the brightness the current fade starts at */
 static int s_level = -1;     /* the brightness last sent, percent */
+static uint32_t s_out_ms;    /* how long the fade out takes */
 
 static uint32_t now_ms(void)
 {
@@ -187,11 +188,12 @@ void sc_ui_glyph(uint32_t count)
     s_since = now_ms();
 }
 
-void sc_ui_off(void)
+void sc_ui_off(uint32_t fade_ms)
 {
     if (s_phase != UI_ON) {
         return;
     }
+    s_out_ms = fade_ms ? fade_ms : 1;
     s_from = s_level < 0 ? 0 : s_level;
     s_phase = UI_OUT;
     s_since = now_ms();
@@ -209,7 +211,7 @@ void sc_ui_tick(uint32_t now)
         float in = t < fade ? (float)t / fade : 1.0f;
         brightness((int)lroundf(s_from + (glow - s_from) * in));
     } else if (s_phase == UI_OUT) {
-        float out = t < fade ? 1.0f - (float)t / fade : 0.0f;
+        float out = t < s_out_ms ? 1.0f - (float)t / (float)s_out_ms : 0.0f;
         brightness((int)lroundf(s_from * out));
         if (out <= 0.0f) {
             if (bsp_display_lock((uint32_t)-1) == ESP_OK) {

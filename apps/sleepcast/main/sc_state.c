@@ -77,6 +77,13 @@ unsigned sc_state_step(sc_state_t *s, sc_event_t ev, uint32_t now_ms)
         break;
     }
 
+    /* Stop also puts the moon out, dimming with the audio (owner, 2026-12-08),
+     * whatever's left of its minute; then the board can sleep. */
+    if (ev == SC_EV_STOP && s->glyph) {
+        s->glyph = false;
+        act |= SC_ACT_DIM_OUT;
+    }
+
     /* The moon glows while a story plays (owner, 2026-12-08), and glyph_ms
      * after the last play or tap: it goes when both are over. */
     if (s->glyph && s->mode == SC_IDLE && reached(now_ms, s->glyph_until_ms) && !(act & SC_ACT_GLYPH_ON)) {

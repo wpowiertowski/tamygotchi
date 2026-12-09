@@ -72,10 +72,11 @@ static void step(sc_event_t ev)
     sc_mode_t was = s_state.mode;
     unsigned act = sc_state_step(&s_state, ev, now_ms());
     if (ev != SC_EV_TICK || act || was != s_state.mode) {
-        ESP_LOGI(TAG, "%s: %s -> %s%s%s%s%s%s%s", sc_event_name(ev), sc_mode_name(was), sc_mode_name(s_state.mode),
+        ESP_LOGI(TAG, "%s: %s -> %s%s%s%s%s%s%s%s", sc_event_name(ev), sc_mode_name(was), sc_mode_name(s_state.mode),
                  act & SC_ACT_GLYPH_ON ? " +glyph" : "", act & SC_ACT_NEXT_STORY ? " +next" : "",
                  act & SC_ACT_PLAY ? " +play" : "", act & SC_ACT_FADE_OUT ? " +fade" : "",
-                 act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "");
+                 act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "",
+                 act & SC_ACT_DIM_OUT ? " +dim" : "");
     }
     if (act & SC_ACT_GLYPH_ON) {
         sc_power_awake(true);   /* drawing the moon wants the full clock */
@@ -103,8 +104,11 @@ static void step(sc_event_t ev)
     if (act & SC_ACT_STOP) {
         sc_player_stop();
     }
+    if (act & SC_ACT_DIM_OUT) {
+        sc_ui_off(CONFIG_SC_FADE_OUT_MS);   /* a stop: the moon dims with the audio */
+    }
     if (act & SC_ACT_PANEL_OFF) {
-        sc_ui_off();
+        sc_ui_off(CONFIG_SC_GLOW_FADE_MS);
     }
 }
 

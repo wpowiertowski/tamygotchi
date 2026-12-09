@@ -3,12 +3,13 @@
  * host under the sanitizers (tests/state_test.c).
  *
  *   IDLE ──play/tap──► WAKE (glyph on, pick a story, play) ──started──► PLAYING
- *   WAKE, PLAYING ──stop──► FADE_OUT (fade_out_ms) ──► IDLE (stopped)
+ *   WAKE, PLAYING ──stop──► FADE_OUT (fade_out_ms, the moon dimming too) ──► IDLE (stopped, dark)
  *   PLAYING ──story ending──► FADE_OUT ──► IDLE
  *   any ──error──► IDLE (stopped; nothing restarts on its own)
  *
  * Play (BOOT, or a tap with tap_to_play) starts a story only when idle;
- * otherwise it brings the moon back. Stop (PWR) only stops. The caller feeds
+ * otherwise it brings the moon back. Stop (PWR) only stops: the audio and the
+ * moon fade out together, and the board can sleep. The caller feeds
  * it events with the time and carries out the actions it returns: it never
  * touches hardware itself. The glyph comes on with every play or tap and stays
  * while a story plays (until IDLE) and for glyph_ms after the last play or
@@ -48,6 +49,7 @@ enum {
     SC_ACT_FADE_OUT = 1u << 3,    /* fade the audio out over fade_out_ms */
     SC_ACT_STOP = 1u << 4,        /* stop the audio, amp off */
     SC_ACT_PANEL_OFF = 1u << 5,   /* glyph gone, panel off */
+    SC_ACT_DIM_OUT = 1u << 6,     /* glyph gone, the moon dimming to dark over fade_out_ms (a stop) */
 };
 
 typedef struct {
