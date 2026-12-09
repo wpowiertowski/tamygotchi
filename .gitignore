@@ -63,3 +63,23 @@ __pycache__/
 managed_components/
 apps/*/sdkconfig
 apps/*/sdkconfig.old
+
+# Audio never goes in the repo, anywhere in it: sleepcast's stories are the
+# parent's (apps/sleepcast/DESIGN.md, R9). CI fails if any is tracked.
+*.mp3
+*.m4a
+*.m4b
+*.aac
+*.wav
+*.aif
+*.aiff
+*.aifc
+*.caf
+*.flac
+*.ogg
+*.oga
+*.opus
+*.wma
+*.alac
+stories.bin
+stories.json
