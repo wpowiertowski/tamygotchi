@@ -176,6 +176,7 @@ void sc_ui_glyph(uint32_t count)
     /* A different spot each time, within DRIFT of the centre, against burn-in. */
     int dx = (int)((count * 5u) % (2 * DRIFT + 1)) - DRIFT;
     int dy = (int)((count * 3u) % (2 * DRIFT + 1)) - DRIFT;
+    const int64_t t0 = esp_timer_get_time();
     wake();
     if (bsp_display_lock((uint32_t)-1) == ESP_OK) {
         lv_obj_align(s_moon, LV_ALIGN_CENTER, dx, dy);
@@ -183,6 +184,7 @@ void sc_ui_glyph(uint32_t count)
         lv_refr_now(NULL);   /* drawn before it's lit: no flash of the last frame */
         bsp_display_unlock();
     }
+    ESP_LOGI(TAG, "moon drawn in %d ms", (int)((esp_timer_get_time() - t0) / 1000));
     s_from = s_level < 0 ? 0 : s_level;   /* from where it is (a press mid-fade-out) */
     s_phase = UI_ON;
     s_since = now_ms();

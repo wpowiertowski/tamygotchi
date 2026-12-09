@@ -17,6 +17,8 @@
 #include "simple_dec/esp_audio_simple_dec.h"
 #include "simple_dec/esp_audio_simple_dec_default.h"
 #include "esp_log.h"
+#include "esp_private/esp_clk.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -159,12 +161,15 @@ static esp_err_t story(const char *path, uint32_t ms)
     const uint32_t fade_out = CONFIG_SC_FADE_OUT_MS;
     const uint64_t end_at = ms > fade_out ? (uint64_t)(ms - fade_out) * (RATE / 1000) : 0;
     env_t e = { .in_len = RATE / 1000 * CONFIG_SC_FADE_IN_MS, .out = 1.0f };
-    uint64_t played = 0;
+    uint64_t played = 0, busy_us = 0;   /* busy: reading, decoding and shaping, not waiting on I2S */
+    int mhz_min = esp_clk_cpu_freq() / 1000000, mhz_max = mhz_min;
     bool started = false, ending = false, done = false;
     int ch = 0;
     size_t have = 0;   /* bytes in `in` not yet taken by the decoder */
     while (err == ESP_OK && !done) {
+        int64_t t0 = esp_timer_get_time();
         have += fread(in + have, 1, IN_LEN - have, f);
+        busy_us += (uint64_t)(esp_timer_get_time() - t0);
         const bool eos = feof(f) || ferror(f);
         if (have == 0) {
             break;   /* the file's end */
@@ -173,7 +178,9 @@ static esp_err_t story(const char *path, uint32_t ms)
         bool progress = false;
         while (raw.len && !done) {
             esp_audio_simple_dec_out_t out = { .buffer = pcm, .len = pcm_len };
+            int64_t t1 = esp_timer_get_time();
             esp_audio_err_t r = esp_audio_simple_dec_process(dec, &raw, &out);
+            busy_us += (uint64_t)(esp_timer_get_time() - t1);
             if (r == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
                 uint8_t *bigger = realloc(pcm, out.needed_size);
                 if (!bigger) {
@@ -210,6 +217,7 @@ static esp_err_t story(const char *path, uint32_t ms)
                 }
                 ch = info.channel;
             }
+            int64_t t2 = esp_timer_get_time();
             int16_t *s16 = (int16_t *)pcm;
             const size_t n = out.decoded_size / sizeof(int16_t) / (size_t)ch;
             to_mono(s16, n, ch);
@@ -217,6 +225,10 @@ static esp_err_t story(const char *path, uint32_t ms)
             for (size_t k = 0; k < n; k++) {
                 s16[k] = (int16_t)lroundf((float)s16[k] * env_next(&e));
             }
+            busy_us += (uint64_t)(esp_timer_get_time() - t2);
+            int mhz = esp_clk_cpu_freq() / 1000000;
+            mhz_min = mhz < mhz_min ? mhz : mhz_min;
+            mhz_max = mhz > mhz_max ? mhz : mhz_max;
             if (esp_codec_dev_write(s_spk, s16, (int)(n * sizeof(int16_t))) != ESP_CODEC_DEV_OK) {
                 err = ESP_FAIL;
                 break;
@@ -243,8 +255,12 @@ static esp_err_t story(const char *path, uint32_t ms)
     if (err == ESP_OK && !ending && !done) {
         emit(SC_EV_STORY_END);   /* it ended before its listed length */
     }
-    ESP_LOGI(TAG, "%s: %u.%u s played%s", path, (unsigned)(played / RATE), (unsigned)(played % RATE / (RATE / 10)),
-             done ? ", faded or stopped" : "");
+    /* How much of real time the decoding took: the headroom at this clock. */
+    const uint64_t audio_us = played * 1000000u / RATE;
+    ESP_LOGI(TAG, "%s: %u.%u s played%s; decoding %u.%u %% of real time, CPU %d-%d MHz", path,
+             (unsigned)(played / RATE), (unsigned)(played % RATE / (RATE / 10)), done ? ", faded or stopped" : "",
+             audio_us ? (unsigned)(busy_us * 100 / audio_us) : 0u,
+             audio_us ? (unsigned)(busy_us * 1000 / audio_us % 10) : 0u, mhz_min, mhz_max);
     if (dec) {
         esp_audio_simple_dec_close(dec);
     }

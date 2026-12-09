@@ -25,7 +25,7 @@ The console (USB serial, 115200): `>play` (as BOOT), `>stop` (as PWR), `>list` (
 
 PWR is also the power chip's key: the firmware sets it so that only a 10 s hold switches the board off.
 
-Power: idle and dark, the CPU runs at 20 MHz and light-sleeps (not while a computer is on USB: the console keeps it awake); a button or a touch wakes it.
+Power: the CPU never runs above 80 MHz (a story plays at 80). Idle and dark, it runs at 20 MHz and light-sleeps (not while a computer is on USB: the console keeps it awake); a button or a touch wakes it.
 
 ## Stories
 
@@ -50,6 +50,7 @@ Any format ffmpeg reads (MP3, M4A/AAC, WAV, FLAC, Ogg, AIFF; video files give th
 | `CONFIG_SC_GLYPH_MS` | 60000 | how long the moon glows after BOOT or a touch (the owner's minute), at least: it glows the whole time a story plays |
 | `CONFIG_SC_GLOW_MIN` / `CONFIG_SC_GLOW_MAX` | 4 / 14 | the moon's slow glow, as panel brightness in percent |
 | `CONFIG_SC_GLOW_PERIOD_MS` / `CONFIG_SC_GLOW_FADE_MS` | 4000 / 700 | one breath of the glow; its fades in and out |
-| `CONFIG_SC_CPU_MIN_MHZ` | 20 | the CPU clock when idle (40 MHz crystal ÷ a whole number: 40, 20, 13, 10); 240 while the glyph shows or audio plays |
+| `CONFIG_SC_CPU_MIN_MHZ` | 20 | the CPU clock between bits of work and when idle (40 MHz crystal ÷ a whole number: 40, 20, 13, 10) |
+| `CONFIG_SC_CPU_MAX_MHZ` | 80 | the clock while a task runs, and all through a story (the audio driver's floor); 80 is enough: decoding takes about 11 % of real time, the moon draws in 54 ms |
 
 Set them in `sdkconfig.defaults` to keep them.
