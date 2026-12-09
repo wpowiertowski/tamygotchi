@@ -11,11 +11,12 @@ menu "sleepcast"
     config SC_VOLUME_CEILING
         int "Default volume ceiling (percent)"
         range 0 100
-        default 40
+        default 46
         help
             R4: the loudest a story may play, enforced in firmware. The parent
             changes it over the console (>vol_max=); this is the value until
-            then.
+            then. The codec's scale is 0.5 dB a point (0 is -50 dB, 100 is
+            0 dB). 40 at first; 46, +3 dB, from 2026-12-08 (owner: 15 % up).
 
     config SC_FADE_IN_MS
         int "Fade in (ms)"
@@ -62,12 +63,14 @@ menu "sleepcast"
         default 700
 
     config SC_GLYPH_MS
-        int "How long the moon glows after a press or a touch (ms)"
+        int "How long the moon glows after a press or a touch, at least (ms)"
         range 1000 600000
         default 60000
         help
             The owner's choice (2026-12-07): a minute. Each press or touch
-            starts it again. The CPU stays at its idle clock while the moon
-            only glows (the glow is the panel's brightness).
+            starts it again. While a story plays the moon stays, however long
+            that is (owner, 2026-12-08); it goes when both are over. The CPU
+            stays at its idle clock while the moon only glows (the glow is the
+            panel's brightness).
 
 endmenu

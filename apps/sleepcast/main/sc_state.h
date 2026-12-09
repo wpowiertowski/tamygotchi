@@ -10,8 +10,9 @@
  * Play (BOOT, or a tap with tap_to_play) starts a story only when idle;
  * otherwise it brings the moon back. Stop (PWR) only stops. The caller feeds
  * it events with the time and carries out the actions it returns: it never
- * touches hardware itself. The glyph comes on with every play or tap and goes
- * off glyph_ms after the last one; with it, the panel.
+ * touches hardware itself. The glyph comes on with every play or tap and stays
+ * while a story plays (until IDLE) and for glyph_ms after the last play or
+ * tap, whichever is later; then it goes off, and the panel with it.
  */
 #pragma once
 
@@ -51,7 +52,7 @@ enum {
 
 typedef struct {
     bool tap_to_play;       /* CONFIG_SC_TAP_TO_PLAY */
-    uint32_t glyph_ms;      /* how long the glyph stays after a press */
+    uint32_t glyph_ms;      /* how long the glyph stays after a play or tap, at least */
     uint32_t fade_out_ms;   /* how long FADE_OUT lasts */
 } sc_config_t;
 

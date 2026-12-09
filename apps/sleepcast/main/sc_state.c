@@ -15,7 +15,7 @@ static void enter(sc_state_t *s, sc_mode_t mode, uint32_t now_ms)
     s->mode_ms = now_ms;
 }
 
-/* Every press shows the glyph again, for glyph_ms. */
+/* Every play or tap shows the glyph again, for glyph_ms at least. */
 static unsigned glyph_on(sc_state_t *s, uint32_t now_ms)
 {
     s->glyph = true;
@@ -77,7 +77,9 @@ unsigned sc_state_step(sc_state_t *s, sc_event_t ev, uint32_t now_ms)
         break;
     }
 
-    if (s->glyph && reached(now_ms, s->glyph_until_ms) && !(act & SC_ACT_GLYPH_ON)) {
+    /* The moon glows while a story plays (owner, 2026-12-08), and glyph_ms
+     * after the last play or tap: it goes when both are over. */
+    if (s->glyph && s->mode == SC_IDLE && reached(now_ms, s->glyph_until_ms) && !(act & SC_ACT_GLYPH_ON)) {
         s->glyph = false;
         act |= SC_ACT_PANEL_OFF;
     }

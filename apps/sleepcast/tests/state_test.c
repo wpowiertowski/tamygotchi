@@ -43,13 +43,9 @@ static void play_then_stop(void)
     CHECK(sc_state_step(&s, SC_EV_STARTED, t += 300) == 0);
     CHECK(s.mode == SC_PLAYING);
 
-    /* The glyph goes, and the panel with it, glyph_ms after the press, once. */
-    a = run(&s, &t, 1000 + 4950);
-    CHECK(!(a & SC_ACT_PANEL_OFF) && s.glyph);
-    a = run(&s, &t, 1000 + 5100);
-    CHECK(a == SC_ACT_PANEL_OFF && !s.glyph);
-    CHECK(run(&s, &t, 60000) == 0);
-    CHECK(s.mode == SC_PLAYING);
+    /* While the story plays, the glyph stays, long past glyph_ms. */
+    a = run(&s, &t, 1000 + 60000);
+    CHECK(a == 0 && s.glyph && s.mode == SC_PLAYING);
 
     /* Play again while playing: only the moon; the story goes on. */
     a = sc_state_step(&s, SC_EV_PLAY, t);
@@ -79,8 +75,10 @@ static void story_ends_by_itself(void)
 
     unsigned a = sc_state_step(&s, SC_EV_STORY_END, t);
     CHECK(a == SC_ACT_FADE_OUT && s.mode == SC_FADE_OUT);
+    /* The glyph glowed the whole story; it goes with the stop, its minute long over. */
+    CHECK(s.glyph);
     a = run(&s, &t, t + 3100);
-    CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
+    CHECK(a == (SC_ACT_STOP | SC_ACT_PANEL_OFF) && s.mode == SC_IDLE && !s.glyph);
     /* Exactly one story: nothing starts again. */
     CHECK(run(&s, &t, t + 60000) == 0 && s.mode == SC_IDLE);
 }
@@ -102,6 +100,11 @@ static void taps(void)
     no_tap.tap_to_play = false;
     sc_state_init(&s, &no_tap, t);
     CHECK(sc_state_step(&s, SC_EV_TAP, t) == SC_ACT_GLYPH_ON && s.mode == SC_IDLE);
+    /* With no story, the moon glows glyph_ms, then goes. */
+    uint32_t tapped = t;
+    CHECK(run(&s, &t, tapped + 4950) == 0 && s.glyph);
+    CHECK(run(&s, &t, tapped + 5100) == SC_ACT_PANEL_OFF && !s.glyph);
+    t = tapped;
     CHECK(sc_state_step(&s, SC_EV_PLAY, t += 10) == (SC_ACT_GLYPH_ON | SC_ACT_NEXT_STORY | SC_ACT_PLAY));
 }
 
@@ -155,6 +158,12 @@ static void errors(void)
     CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) & SC_ACT_STOP);
     CHECK(s.mode == SC_IDLE);
 
+    /* An error long into a story: stop, and the moon goes with it. */
+    sc_state_step(&s, SC_EV_PLAY, t += 10);
+    sc_state_step(&s, SC_EV_STARTED, t += 10);
+    run(&s, &t, t + 60000);
+    CHECK(sc_state_step(&s, SC_EV_ERROR, t) == (SC_ACT_STOP | SC_ACT_PANEL_OFF) && !s.glyph);
+
     /* When idle: nothing to stop. */
     CHECK(sc_state_step(&s, SC_EV_ERROR, t += 10) == 0);
 }
@@ -174,12 +183,12 @@ static void clock_wraps(void)
     sc_state_init(&s, &CFG, t);
     sc_state_step(&s, SC_EV_PLAY, t);
     sc_state_step(&s, SC_EV_STARTED, t += 100);
-    unsigned a = run(&s, &t, 0xFFFFF000u + 5100);   /* past the wrap */
-    CHECK(a == SC_ACT_PANEL_OFF);
+    unsigned a = run(&s, &t, 0xFFFFF000u + 5100);   /* past the wrap: still playing, still glowing */
+    CHECK(a == 0 && s.glyph);
     sc_state_step(&s, SC_EV_STOP, t);
     uint32_t stopped = t;
     a = run(&s, &t, stopped + 3100);
-    CHECK(a == SC_ACT_STOP && s.mode == SC_IDLE);
+    CHECK(a == (SC_ACT_STOP | SC_ACT_PANEL_OFF) && s.mode == SC_IDLE);
 }
 
 static void names(void)
