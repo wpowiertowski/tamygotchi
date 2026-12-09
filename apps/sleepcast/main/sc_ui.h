@@ -24,8 +24,8 @@ void sc_ui_set_wake(void (*on_wake)(void));
 /* The moon on, fading in, a few pixels from the last time (count: sc_state's glyph_count). */
 void sc_ui_glyph(uint32_t count);
 
-/* The moon fades out; then the panel is dark and LVGL paused. */
-void sc_ui_off(void);
+/* The moon fades out over fade_ms; then the panel is dark and LVGL paused. */
+void sc_ui_off(uint32_t fade_ms);
 
 /* Call every loop while awake: the glow and the fades. */
 void sc_ui_tick(uint32_t now_ms);

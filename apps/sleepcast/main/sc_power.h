@@ -1,7 +1,11 @@
 /*
- * sleepcast's power management: the CPU at full speed only while something
- * happens (the glyph shows, audio plays), otherwise CONFIG_SC_CPU_MIN_MHZ and
- * light sleep; the buttons and the screen wake it (sc_board, sc_ui).
+ * sleepcast's power management. The CPU never runs above CONFIG_SC_CPU_MAX_MHZ
+ * (80): ESP-IDF raises it to the maximum whenever a task runs, so the maximum
+ * is what work runs at. 80 MHz is also the floor while a story plays: the I2S
+ * driver holds APB_FREQ_MAX while audio runs, and on the ESP32-S3 that needs
+ * the CPU at 80 MHz. Between bits of work it drops to CONFIG_SC_CPU_MIN_MHZ
+ * (20), and light-sleeps when idle and dark. The buttons and the screen wake
+ * it (sc_board, sc_ui).
  */
 #pragma once
 
@@ -13,8 +17,13 @@
 /* Frequency scaling and automatic light sleep, and the GPIO wake source. */
 esp_err_t sc_power_init(void);
 
-/* true: hold the CPU at full speed; false: let it drop and sleep. */
-void sc_power_awake(bool awake);
+typedef enum {
+    SC_POWER_IDLE,    /* free to drop to the minimum and light-sleep */
+    SC_POWER_AUDIO,   /* 80 MHz, no light sleep: a story, from asking for it to its end */
+} sc_power_t;
+
+/* Hold the CPU at least at this level until it's set again. */
+void sc_power_level(sc_power_t level);
 
 /* A line for the console's >pm: the clock now, and the time spent in each
  * power mode since boot (CONFIG_PM_PROFILING), printed to stdout. */

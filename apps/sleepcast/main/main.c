@@ -4,8 +4,8 @@
  *
  * The main loop polls the buttons every 10 ms, collects taps, the player's
  * events and console commands, steps the state machine (sc_state) with them,
- * and carries out its actions. BOOT or a tap: a story at random (a 2 s,
- * 440 Hz test tone if none are on the board); PWR: stop.
+ * and carries out its actions. BOOT or a tap: the round's next story (with
+ * none on the board, only the moon); PWR: stop.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -36,8 +36,6 @@ static const char *TAG = "sleepcast";
 #endif
 
 #define POLL_MS 10
-#define TONE_HZ 440
-#define TONE_MS 2000
 
 static sc_state_t s_state;
 static int s_story = -1;   /* the story picked last */
@@ -74,13 +72,13 @@ static void step(sc_event_t ev)
     sc_mode_t was = s_state.mode;
     unsigned act = sc_state_step(&s_state, ev, now_ms());
     if (ev != SC_EV_TICK || act || was != s_state.mode) {
-        ESP_LOGI(TAG, "%s: %s -> %s%s%s%s%s%s%s", sc_event_name(ev), sc_mode_name(was), sc_mode_name(s_state.mode),
+        ESP_LOGI(TAG, "%s: %s -> %s%s%s%s%s%s%s%s", sc_event_name(ev), sc_mode_name(was), sc_mode_name(s_state.mode),
                  act & SC_ACT_GLYPH_ON ? " +glyph" : "", act & SC_ACT_NEXT_STORY ? " +next" : "",
                  act & SC_ACT_PLAY ? " +play" : "", act & SC_ACT_FADE_OUT ? " +fade" : "",
-                 act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "");
+                 act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "",
+                 act & SC_ACT_DIM_OUT ? " +dim" : "");
     }
     if (act & SC_ACT_GLYPH_ON) {
-        sc_power_awake(true);   /* drawing the moon wants the full clock */
         sc_ui_glyph(s_state.glyph_count);
     }
     if (act & SC_ACT_NEXT_STORY) {
@@ -92,7 +90,11 @@ static void step(sc_event_t ev)
             ESP_LOGI(TAG, "story %d of %d: %s", s_story + 1, sc_store_count(), st->title);
             sc_player_play_story(st->path, st->ms);
         } else {
-            sc_player_play_tone(TONE_HZ, TONE_MS);   /* no stories yet: the tone says it works */
+            /* No stories: nothing to play, and no test sound. Back to idle;
+             * the moon stays its minute. */
+            ESP_LOGW(TAG, "no stories to play: write some with `tools/lab sleepcast stories DIR`");
+            const sc_event_t err = SC_EV_ERROR;
+            xQueueSend(s_player_events, &err, 0);
         }
     }
     if (act & SC_ACT_FADE_OUT) {
@@ -101,8 +103,11 @@ static void step(sc_event_t ev)
     if (act & SC_ACT_STOP) {
         sc_player_stop();
     }
+    if (act & SC_ACT_DIM_OUT) {
+        sc_ui_off(CONFIG_SC_FADE_OUT_MS);   /* a stop: the moon dims with the audio */
+    }
     if (act & SC_ACT_PANEL_OFF) {
-        sc_ui_off();
+        sc_ui_off(CONFIG_SC_GLOW_FADE_MS);
     }
 }
 
@@ -173,7 +178,6 @@ void app_main(void)
     if (sc_power_init() != ESP_OK) {
         ESP_LOGW(TAG, "no power management: the CPU stays at full speed");
     }
-    sc_power_awake(true);   /* bring-up at full speed */
     if (sc_ui_init() != ESP_OK) {
         ESP_LOGE(TAG, "no display; stopping");
         return;
@@ -189,7 +193,7 @@ void app_main(void)
         return;
     }
     if (sc_store_init() != ESP_OK) {
-        ESP_LOGW(TAG, "no stories: BOOT plays the test tone");
+        ESP_LOGW(TAG, "no stories: BOOT only shows the moon");
     }
     if (sc_console_init(wake_main) != ESP_OK) {
         ESP_LOGW(TAG, "no console");
@@ -225,12 +229,12 @@ void app_main(void)
         step(SC_EV_TICK);
         sc_ui_tick(now_ms());
 
-        /* Full speed only while a story (or the tone) is on. With the moon
-         * only glowing, the CPU stays at its idle clock but polls every
-         * 10 ms. Idle and dark, buttons up: it sleeps until a button, a
-         * touch, the player or the console wakes it. */
+        /* 80 MHz while a story is on, no more (sc_power). With the moon only
+         * glowing, the CPU drops to its idle clock between polls every 10 ms.
+         * Idle and dark, buttons up: it sleeps until a button, a touch, the
+         * player or the console wakes it. */
         bool idle = s_state.mode == SC_IDLE && !s_state.glyph && !sc_ui_busy() && sc_board_buttons_up();
-        sc_power_awake(s_state.mode != SC_IDLE);
+        sc_power_level(s_state.mode != SC_IDLE ? SC_POWER_AUDIO : SC_POWER_IDLE);
         if (idle) {
             sc_board_arm_wake();
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);

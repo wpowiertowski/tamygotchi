@@ -12,39 +12,37 @@
 
 static const char *TAG = "sc_power";
 
-#define CPU_MAX_MHZ 240
-
-static esp_pm_lock_handle_t s_full;
-static bool s_awake;
+static esp_pm_lock_handle_t s_audio;   /* APB_FREQ_MAX: 80 MHz on the S3, no light sleep */
+static sc_power_t s_level = SC_POWER_IDLE;
 
 esp_err_t sc_power_init(void)
 {
     const esp_pm_config_t cfg = {
-        .max_freq_mhz = CPU_MAX_MHZ,
+        .max_freq_mhz = CONFIG_SC_CPU_MAX_MHZ,
         .min_freq_mhz = CONFIG_SC_CPU_MIN_MHZ,
         .light_sleep_enable = true,
     };
     ESP_RETURN_ON_ERROR(esp_pm_configure(&cfg), TAG, "esp_pm_configure (%d-%d MHz)", CONFIG_SC_CPU_MIN_MHZ,
-                        CPU_MAX_MHZ);
-    ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "sc_awake", &s_full), TAG, "lock");
+                        CONFIG_SC_CPU_MAX_MHZ);
+    ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "sc_audio", &s_audio), TAG, "lock");
     /* The pins sc_board and sc_ui arm (gpio_wakeup_enable) wake it from light sleep. */
     ESP_RETURN_ON_ERROR(esp_sleep_enable_gpio_wakeup(), TAG, "GPIO wakeup");
-    ESP_LOGI(TAG, "CPU %d to %d MHz, light sleep when idle (not while a computer is on USB)",
-             CONFIG_SC_CPU_MIN_MHZ, CPU_MAX_MHZ);
+    ESP_LOGI(TAG, "CPU %d MHz at most, %d between work; light sleep when idle (not while a computer is on USB)",
+             CONFIG_SC_CPU_MAX_MHZ, CONFIG_SC_CPU_MIN_MHZ);
     return ESP_OK;
 }
 
-void sc_power_awake(bool awake)
+void sc_power_level(sc_power_t level)
 {
-    if (awake == s_awake || !s_full) {
+    if (level == s_level || !s_audio) {
         return;
     }
-    s_awake = awake;
-    if (awake) {
-        esp_pm_lock_acquire(s_full);
+    if (level == SC_POWER_AUDIO) {
+        esp_pm_lock_acquire(s_audio);
     } else {
-        esp_pm_lock_release(s_full);
+        esp_pm_lock_release(s_audio);
     }
+    s_level = level;
 }
 
 void sc_power_report(char *line, size_t len)
@@ -53,5 +51,6 @@ void sc_power_report(char *line, size_t len)
     esp_pm_dump_locks(stdout);
 #endif
     snprintf(line, len, "cpu %d MHz now; %s; min %d MHz", esp_clk_cpu_freq() / 1000000,
-             s_awake ? "held at full speed" : "free to drop and sleep", CONFIG_SC_CPU_MIN_MHZ);
+             s_level == SC_POWER_AUDIO ? "held at 80 MHz for audio" : "free to drop and sleep",
+             CONFIG_SC_CPU_MIN_MHZ);
 }

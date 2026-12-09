@@ -11,11 +11,12 @@ menu "sleepcast"
     config SC_VOLUME_CEILING
         int "Default volume ceiling (percent)"
         range 0 100
-        default 40
+        default 46
         help
             R4: the loudest a story may play, enforced in firmware. The parent
             changes it over the console (>vol_max=); this is the value until
-            then.
+            then. The codec's scale is 0.5 dB a point (0 is -50 dB, 100 is
+            0 dB). 40 at first; 46, +3 dB, from 2026-12-08 (owner: 15 % up).
 
     config SC_FADE_IN_MS
         int "Fade in (ms)"
@@ -32,8 +33,9 @@ menu "sleepcast"
         range 10 40
         default 20
         help
-            The CPU runs at 240 MHz while the glyph shows or audio plays, and
-            drops to this when idle and dark, with light sleep where it can.
+            Between bits of work the CPU drops to this (it runs at
+            SC_CPU_MAX_MHZ while a task runs), and light-sleeps when idle and
+            dark. While a story plays, the I2S driver keeps it at 80.
             The ESP32-S3 takes 240, 160 or 80 MHz, or its 40 MHz crystal
             divided by a whole number: 40, 20, 13, 10.
 
@@ -61,13 +63,26 @@ menu "sleepcast"
         range 0 5000
         default 700
 
+    config SC_CPU_MAX_MHZ
+        int "The CPU's clock while working (MHz)"
+        range 80 240
+        default 80
+        help
+            ESP-IDF runs the CPU at this whenever a task runs. 80 is the
+            lowest that plays audio (the I2S driver needs it) and the moon:
+            measured 2026-12-08, the MP3 decoder takes 16 % of real time at
+            80 MHz and the moon draws in 54 ms. 160 or 240 only buy speed
+            nobody hears. Must be 80, 160 or 240.
+
     config SC_GLYPH_MS
-        int "How long the moon glows after a press or a touch (ms)"
+        int "How long the moon glows after a press or a touch, at least (ms)"
         range 1000 600000
         default 60000
         help
             The owner's choice (2026-12-07): a minute. Each press or touch
-            starts it again. The CPU stays at its idle clock while the moon
-            only glows (the glow is the panel's brightness).
+            starts it again. While a story plays the moon stays, however long
+            that is (owner, 2026-12-08); it goes when both are over. The CPU
+            stays at its idle clock while the moon only glows (the glow is the
+            panel's brightness).
 
 endmenu
