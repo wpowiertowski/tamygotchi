@@ -68,11 +68,19 @@ jobs:
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/partition_table/*.bin
 
   sleepcast-tests:
-    # The sleepcast state machine on the host, under ASan and UBSan.
+    # sleepcast's host tests under ASan and UBSan, and no story audio tracked.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: tools/lab sleepcast test
+      - name: No story audio in the repo (R9)
+        run: |
+          audio=$(git ls-files | grep -iE '\.(mp3|m4a|m4b|aac|wav|aif|aiff|aifc|caf|flac|ogg|oga|opus|wma|alac)$|(^|/)stories\.(bin|json)$' || true)
+          if [ -n "$audio" ]; then
+            echo "Audio or a story image is tracked; story audio never goes in the repo:"
+            echo "$audio"
+            exit 1
+          fi
 
   apps-matrix:
     # The plain ESP-IDF apps that opt in (APP_CI=1), the template included.

@@ -1,5 +1,4 @@
-# Story audio is the parent's, never the repo's (brief 2, R9).
+# Story audio is the parent's, never the repo's (brief 2, R9). The repo's
+# .gitignore ignores audio files everywhere; this also keeps a folder of
+# stories put here out.
 stories/
-*.mp3
-*.wav
-*.aiff
