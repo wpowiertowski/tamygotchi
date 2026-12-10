@@ -102,10 +102,54 @@ static esp_err_t pmu_check(void)
     return err;   /* the device stays added: sc_board_power() reads it */
 }
 
+/* The ES7210 (the two mics): sleepcast never records, so it's powered down
+ * for good at every boot. It shares ALDO1 with the speaker's codec, so the
+ * rail stays on; the PMU keeps that rail, and so the chip's state, across
+ * resets, so whatever an earlier app left running stops here. The sequence is
+ * esp_codec_dev's es7210_stop(): every mic and PGA off, the analog and the
+ * clocks off, then the chip's power down. */
+#define ES7210_ADDR 0x40   /* 7-bit; esp_codec_dev's 0x80 is the 8-bit form */
+
+static void mics_off(void)
+{
+    i2c_master_dev_handle_t adc;
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = ES7210_ADDR,
+        .scl_speed_hz = 400000,
+    };
+    if (i2c_master_bus_add_device(bsp_i2c_get_handle(), &cfg, &adc) != ESP_OK) {
+        ESP_LOGW(TAG, "ES7210: no device");
+        return;
+    }
+    static const uint8_t OFF[][2] = {
+        { 0x47, 0xFF }, { 0x48, 0xFF }, { 0x49, 0xFF }, { 0x4A, 0xFF },   /* MIC1-4 power */
+        { 0x4B, 0xFF }, { 0x4C, 0xFF },                                   /* MIC12, MIC34 power */
+        { 0x40, 0xC0 },                                                   /* analog off */
+        { 0x01, 0x7F },                                                   /* clocks off */
+        { 0x06, 0x07 },                                                   /* power down */
+    };
+    esp_err_t err = ESP_OK;
+    for (size_t i = 0; err == ESP_OK && i < sizeof(OFF) / sizeof(OFF[0]); i++) {
+        err = i2c_master_transmit(adc, OFF[i], 2, 100);
+    }
+    uint8_t reg = 0x06, pd = 0;
+    if (err == ESP_OK) {
+        err = i2c_master_transmit_receive(adc, &reg, 1, &pd, 1, 100);
+    }
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "ES7210 (mics) powered down (0x06: %02x)", pd);
+    } else {
+        ESP_LOGW(TAG, "ES7210 (mics) not powered down: %s", esp_err_to_name(err));
+    }
+    i2c_master_bus_rm_device(adc);
+}
+
 esp_err_t sc_board_init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "I2C");
     (void)pmu_check();   /* logged; audio may still work without it */
+    mics_off();
     const temperature_sensor_config_t tcfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
     if (temperature_sensor_install(&tcfg, &s_tsens) != ESP_OK) {
         s_tsens = NULL;   /* enabled only to read it: sc_board_power() */

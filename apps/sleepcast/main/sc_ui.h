@@ -4,9 +4,10 @@
  * otherwise the panel dark. No white or blue anywhere.
  *
  * The moon is drawn once; the glow is the panel's brightness, so it costs no
- * rendering. Dark also means idle for power: LVGL's task and tick stop, and
- * the touch line wakes the board from light sleep (sc_power). A touch while
- * dark comes through sc_ui_take_tap() and the wake callback.
+ * rendering. Dark also means idle for power: LVGL's task and tick stop, the
+ * panel sleeps (SLPIN), and the touch line wakes the board from light sleep
+ * (sc_power). A touch while dark comes
+ * through sc_ui_take_tap() and the wake callback.
  */
 #pragma once
 

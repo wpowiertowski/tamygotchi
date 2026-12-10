@@ -318,6 +318,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 | Shared I2C bus | Touch, PMIC, IMU and both codecs likely share one bus. Initialise it once and guard access. | [S] |
 | AXP2101 rails | The PMIC powers the peripherals. Display or audio may stay dark until the correct rails are enabled. The BSP should do this; a custom init must too. | [A] |
 | AMOLED burn-in | Avoid static full-brightness content; dim or sleep the panel when idle. | [A] |
+| Touch INT in CST9217 modes | A dark screen that a tap should wake needs the CST9217 in its normal mode. Its "low power" command (0xD1 0x0F, from the cst92xx Rust driver and SensorLib's `REG_LOW_POWER_MODE`, both unverified there) holds INT low for good: read as an endless tap. Deep sleep (0xD1 0x05, as Muse uses) answers only its reset line (GPIO 2). In normal mode it likely drops to a slow scan when untouched: SensorLib names a command to disable that (0xD106) [A]. | [V] sleepcast, 2026-12-09 (INT low 48 of 50 samples after 0xD10F, 0 of 50 after the panel's SLPIN) |
+| Panel sleep | CO5300 SLPIN (0x10) and SLPOUT (0x11) over the QSPI command path, 120 ms each before the next command, as Muse does; the touch line stays quiet. The BSP keeps the panel IO handle to itself: start the display with `bsp_display_new()` and `bsp_touch_new()` to have it. | [V] sleepcast, 2026-12-09 |
+| Codecs at rest | Both stay powered on ALDO1, and the PMU keeps that rail (and their registers) across resets. ES7210 (mics, 7-bit 0x40): `es7210_stop()`'s sequence ends with 0x06 = 0x07, power down; reads back 07. ES8311 (speaker): `es8311_codec_new()` leaves it half on until the first close; its suspend sequence ends with 0x0D = 0xFC. | [V] sleepcast, 2026-12-09 |
 | BSP weight | The BSP drags in LVGL, codecs and filesystems. For a minimal image, lift only the panel init from it (Apache-2.0 per the third-party report). | [S] |
 
 ---

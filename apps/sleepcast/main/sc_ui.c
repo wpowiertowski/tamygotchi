@@ -4,15 +4,21 @@
 #include <math.h>
 #include <stdatomic.h>
 
+#include "bsp/display.h"
 #include "bsp/esp-bsp.h"
+#include "bsp/touch.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_touch.h"
 #include "esp_lv_adapter_input.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lvgl.h"
 #include "sc_moon.h"
 #include "sdkconfig.h"
@@ -29,6 +35,24 @@ typedef enum {
     UI_OUT,    /* fading out, then dark */
 } phase_t;
 
+/* CO5300 commands over the QSPI command path, as the BSP sends them. */
+#define CO5300_CMD(c) ((0x02u << 24) | ((uint32_t)(c) << 8))
+#define CO5300_SLPIN 0x10
+#define CO5300_SLPOUT 0x11
+#define CO5300_BRIGHTNESS 0x51
+#define PANEL_SETTLE_MS 120   /* after sleep in or out, before the next command (as Muse waits) */
+
+/* The touch controller (CST9217) is left in its normal mode while dark: a
+ * touch has to pull INT low to wake the board. Its explicit modes don't allow
+ * that (2026-12-09, on the board): "low power" (0xD1 0x0F, from the cst92xx
+ * drivers, unverified there) holds INT low for good, read as an endless tap;
+ * deep sleep (0xD1 0x05) answers only its reset line. In normal mode it drops
+ * to a slow scan by itself when nothing touches it [A]: SensorLib knows a
+ * command to disable that (REG_DIS_LOW_POWER_SCAN_MODE, 0xD106). */
+
+static esp_lcd_panel_io_handle_t s_io;
+static esp_lcd_touch_handle_t s_tp;
+static lv_indev_t *s_indev;
 static lv_obj_t *s_moon;
 static lv_image_dsc_t s_moon_dsc;
 static atomic_bool s_tapped;
@@ -47,14 +71,30 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+static void panel_cmd(uint8_t cmd, const void *param, size_t len)
+{
+    esp_lcd_panel_io_tx_param(s_io, CO5300_CMD(cmd), param, len);
+}
+
 static void brightness(int pct)
 {
     pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
     if (pct != s_level) {
-        bsp_display_brightness_set(pct);
+        const uint8_t level = (uint8_t)(pct * 255 / 100);
+        panel_cmd(CO5300_BRIGHTNESS, &level, 1);
         s_level = pct;
     }
 }
+
+/* The panel's own sleep: its controller stops driving the AMOLED. Plain
+ * SLPIN/SLPOUT, as Muse does on this board; GRAM is kept, and the moon is
+ * redrawn after SLPOUT anyway. */
+static void panel_sleep(bool sleep)
+{
+    panel_cmd(sleep ? CO5300_SLPIN : CO5300_SLPOUT, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(PANEL_SETTLE_MS));
+}
+
 
 /* LVGL's click: a tap while the moon shows. */
 static void on_click(lv_event_t *e)
@@ -78,8 +118,9 @@ static void IRAM_ATTR on_touch_irq(esp_lcd_touch_handle_t tp, void *ctx)
     }
 }
 
-/* Dark: LVGL stops (task and tick: light sleep can come), and the touch line
- * becomes a wake source. A touch on it fires on_touch_irq once. */
+/* Dark: LVGL stops (task and tick: light sleep can come), the panel sleeps,
+ * and the touch line becomes a wake source. A touch on it fires on_touch_irq
+ * once. */
 static void go_dark(void)
 {
     if (atomic_load(&s_dark)) {
@@ -89,24 +130,88 @@ static void go_dark(void)
     if (!s_paused) {
         ESP_LOGW(TAG, "LVGL didn't pause");
     }
+    panel_sleep(true);
     atomic_store(&s_dark, true);
     gpio_wakeup_enable(BSP_LCD_TOUCH_INT, GPIO_INTR_LOW_LEVEL);
     gpio_intr_enable(BSP_LCD_TOUCH_INT);
 }
 
-/* And back: the touch line as the touch driver set it (falling edge), LVGL on. */
+/* And back: the panel awake, the touch line as the touch driver set it
+ * (falling edge), LVGL on. */
 static void wake(void)
 {
     if (!atomic_load(&s_dark)) {
         return;
     }
     atomic_store(&s_dark, false);
+    gpio_intr_disable(BSP_LCD_TOUCH_INT);
     gpio_wakeup_disable(BSP_LCD_TOUCH_INT);
+    panel_sleep(false);
     gpio_set_intr_type(BSP_LCD_TOUCH_INT, GPIO_INTR_NEGEDGE);
     gpio_intr_enable(BSP_LCD_TOUCH_INT);
     if (s_paused && esp_lv_adapter_resume() == ESP_OK) {
         s_paused = false;
     }
+}
+
+/* The CO5300 needs even-aligned update windows (KB §7), as the BSP rounds. */
+static void round_area(lv_event_t *e)
+{
+    lv_area_t *a = lv_event_get_param(e);
+    a->x1 &= ~1;
+    a->y1 &= ~1;
+    a->x2 |= 1;
+    a->y2 |= 1;
+}
+
+/* bsp_display_start(), step for step, keeping the panel IO handle the BSP
+ * keeps to itself: the panel's sleep needs it. */
+static lv_display_t *display_start(void)
+{
+    const esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+    if (esp_lv_adapter_init(&adapter_cfg) != ESP_OK) {
+        return NULL;
+    }
+    esp_lcd_panel_handle_t panel;
+    const bsp_display_config_t panel_cfg = {
+        .max_transfer_sz = BSP_LCD_H_RES * BSP_LCD_V_RES * BSP_LCD_BITS_PER_PIXEL / 8,
+    };
+    if (bsp_display_new(&panel_cfg, &panel, &s_io) != ESP_OK) {
+        return NULL;
+    }
+    brightness(0);   /* the panel's init leaves it at full */
+    const esp_lv_adapter_display_config_t disp_cfg = {
+        .panel = panel,
+        .panel_io = s_io,
+        .profile = {
+            .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER,
+            .rotation = ESP_LV_ADAPTER_ROTATE_0,
+            .hor_res = BSP_LCD_H_RES,
+            .ver_res = BSP_LCD_V_RES,
+            .buffer_height = 50,
+            .use_psram = true,
+            .enable_ppa_accel = false,
+            .require_double_buffer = true,
+        },
+        .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
+    };
+    lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
+    if (!disp) {
+        return NULL;
+    }
+    lv_display_add_event_cb(disp, round_area, LV_EVENT_INVALIDATE_AREA, NULL);
+    const bsp_display_cfg_t touch_cfg = {
+        .touch_flags = { .swap_xy = 0, .mirror_x = 1, .mirror_y = 1 },
+    };
+    if (bsp_touch_new(&touch_cfg, &s_tp) != ESP_OK) {
+        return NULL;
+    }
+    const esp_lv_adapter_touch_config_t tp_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, s_tp);
+    s_indev = esp_lv_adapter_register_touch(&tp_cfg);
+    if (!s_indev || esp_lv_adapter_start() != ESP_OK) {
+        return NULL;
+    }
+    return disp;
 }
 
 /* The moon's cells, CELL x CELL pixels each, into an RGB565 image in PSRAM. */
@@ -145,9 +250,8 @@ static esp_err_t draw_moon(lv_obj_t *screen)
 
 esp_err_t sc_ui_init(void)
 {
-    lv_display_t *display = bsp_display_start();
+    lv_display_t *display = display_start();
     ESP_RETURN_ON_FALSE(display, ESP_FAIL, TAG, "the display didn't start");
-    brightness(0);
     ESP_RETURN_ON_FALSE(bsp_display_lock((uint32_t)-1) == ESP_OK, ESP_FAIL, TAG, "display lock");
     lv_obj_t *screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -159,7 +263,7 @@ esp_err_t sc_ui_init(void)
     ESP_RETURN_ON_ERROR(err, TAG, "moon");
 
     const esp_lv_adapter_touch_callbacks_t cbs = { .on_interrupt = on_touch_irq };
-    if (esp_lv_adapter_set_touch_callbacks(bsp_display_get_input_dev(), &cbs) != ESP_OK) {
+    if (esp_lv_adapter_set_touch_callbacks(s_indev, &cbs) != ESP_OK) {
         ESP_LOGW(TAG, "no touch callback: a tap won't wake the dark screen");
     }
     go_dark();
