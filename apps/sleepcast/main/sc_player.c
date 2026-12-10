@@ -298,6 +298,27 @@ static void task(void *arg)
     }
 }
 
+/* es8311_codec_new() leaves the ES8311 half on (its analog references up)
+ * until the first story's close suspends it. Suspend it now, with the
+ * driver's own es8311_suspend() sequence, so it's off from boot; each story's
+ * open starts it as it would after a close. The amp is already off (the
+ * driver's open sets the PA pin low). */
+static void dac_suspend(const audio_codec_if_t *dac)
+{
+    static const uint8_t SUSPEND[][2] = {
+        { 0x32, 0x00 }, { 0x17, 0x00 }, { 0x0E, 0xFF }, { 0x12, 0x02 }, { 0x14, 0x00 },
+        { 0x0D, 0xFA }, { 0x15, 0x00 }, { 0x02, 0x10 }, { 0x00, 0x00 }, { 0x00, 0x1F },
+        { 0x01, 0x30 }, { 0x01, 0x00 }, { 0x45, 0x00 }, { 0x0D, 0xFC }, { 0x02, 0x00 },
+    };
+    int err = 0;
+    for (size_t i = 0; i < sizeof(SUSPEND) / sizeof(SUSPEND[0]); i++) {
+        err |= dac->set_reg(dac, SUSPEND[i][0], SUSPEND[i][1]);
+    }
+    int pm = -1;
+    dac->get_reg(dac, 0x0D, &pm);
+    ESP_LOGI(TAG, "ES8311 (speaker) suspended until a story (0x0D: %02x)%s", pm & 0xFF, err ? ", with errors" : "");
+}
+
 esp_err_t sc_player_init(sc_player_event_fn on_event)
 {
     s_on_event = on_event;
@@ -346,6 +367,7 @@ esp_err_t sc_player_init(sc_player_event_fn on_event)
     };
     const audio_codec_if_t *dac = es8311_codec_new(&es8311);
     ESP_RETURN_ON_FALSE(dac, ESP_FAIL, TAG, "ES8311 not responding");
+    dac_suspend(dac);
     esp_codec_dev_cfg_t out = { .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = dac, .data_if = data_if };
     s_spk = esp_codec_dev_new(&out);
     ESP_RETURN_ON_FALSE(s_spk, ESP_FAIL, TAG, "ES8311");
