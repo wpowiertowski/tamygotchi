@@ -48,13 +48,17 @@ jobs:
           else
             range=''
           fi
+          # Only the result goes to the outputs file; the list is for the log.
           if [ -n "$range" ]; then
+            git diff --name-only --no-renames "$range" > /tmp/changed
             echo "changed in $range:"
-            git diff --name-only --no-renames "$range" | tee /tmp/changed
-            tools/ci_changes.sh < /tmp/changed
+            cat /tmp/changed
+            tools/ci_changes.sh < /tmp/changed > /tmp/which
           else
-            tools/ci_changes.sh --all
-          fi | tee -a "$GITHUB_OUTPUT"
+            tools/ci_changes.sh --all > /tmp/which
+          fi
+          cat /tmp/which
+          cat /tmp/which >> "$GITHUB_OUTPUT"
 
   repo:
     # Cheap checks of the whole tree, on every run: no story audio (R9).
