@@ -44,7 +44,7 @@ Names are lowercase letters, digits and `_`, start with a letter, and are 15 cha
 
 1. Fill in `APP_DESC` in `app.env`, the README and `DESIGN.md`.
 2. Add the app to the table in the lab's `README.md`.
-3. Leave `APP_CI=1` so CI builds it (`tools/lab list --ci-json` feeds CI's matrix).
+3. Leave `APP_CI=1` so CI builds it (`tools/lab list --ci-json` feeds CI's matrix). CI builds it, and runs `tools/lab <app> test` if it has `tests/`, when a change touches `apps/<app>/` (not only its markdown) or anything shared (`tools/ci_changes.sh`).
 4. Add its layout to the table in `docs/FLASH_MAP.md`.
 5. Shared code moves to `components/` when a second app needs it, not before.
 

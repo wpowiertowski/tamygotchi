@@ -12,7 +12,7 @@ Tamygotchi: a lab of single-purpose firmware apps for the Waveshare ESP32-S3-Tou
 | `components/` | ESP-IDF components shared by apps, only once a second app needs them |
 | `docs/KNOWLEDGE_BASE.md` | facts about the board, shared by every app |
 | `docs/FLASH_MAP.md` | the flash contract: each app owns the whole flash; switching wipes |
-| `tools/` | the lab: `lab` (the entry point), `env.sh`, `lib/idf_app.sh`, `serial_log.py` |
+| `tools/` | the lab: `lab` (the entry point), `env.sh`, `lib/idf_app.sh`, `serial_log.py`, `ci_changes.sh` (which CI jobs a change needs) |
 | `third_party/muse-gadget-sdk/` | the Muse SDK submodule, pinned; changed only through `apps/muse/patches/` |
 | `build/` | everything generated (ignored) |
 
@@ -53,5 +53,12 @@ Toolchains live under `~/Developer` (ESP-IDF in `~/Developer/esp/esp-idf-v6`, to
 ## Changes
 
 - Work on a branch and open a pull request; keep CI green (`.github/workflows/firmware.yml` builds Muse and every app with `APP_CI=1`).
+- CI runs only what a change touches (`tools/ci_changes.sh`, tested by `tools/ci_changes_test.sh`):
+  - Markdown-only changes start nothing.
+  - An app's files run that app's jobs: its build, and its host tests if it has `tests/`.
+  - `apps/muse/`, `third_party/` and `.gitmodules` run Muse's jobs.
+  - Anything shared or unknown runs everything: `tools/`, `components/`, `.github/`, `requirements.txt`.
+  - A new top-level area needs a rule there, or it runs everything.
+  - Actions → firmware → "Run workflow" runs it all.
 - Keep moves (`git mv`) and edits in separate commits, so history follows files.
 - Muse SDK changes: edit the submodule, then `tools/lab muse save-patch apps/muse/patches/NNNN-name.patch`; never commit inside the submodule.
