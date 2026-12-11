@@ -1,14 +1,80 @@
 name: firmware
 
+# Only what a change touches runs (tools/ci_changes.sh has the rules):
+# markdown-only changes start nothing; an app's own files run that app's
+# jobs; Muse's (apps/muse, the SDK) run Muse's; shared code (tools/,
+# components/, this file, requirements.txt) and anything unknown run it all.
+# A manual run (Actions, "Run workflow") runs it all.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+# A new push to a pull request cancels its run still going.
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    # Which of the jobs below this change needs.
+    runs-on: ubuntu-latest
+    outputs:
+      muse: ${{ steps.which.outputs.muse }}
+      apps: ${{ steps.which.outputs.apps }}
+      tests: ${{ steps.which.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the base commit, to diff against
+      - run: tools/ci_changes_test.sh
+      - id: which
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # A pull request: its changes since it left its base. A push: since
+          # the last push. No usable base (a manual run, a new branch): all.
+          if [ "$EVENT" = pull_request ]; then
+            range="$PR_BASE...$PR_HEAD"
+          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            range=''
+          fi
+          if [ -n "$range" ]; then
+            echo "changed in $range:"
+            git diff --name-only --no-renames "$range" | tee /tmp/changed
+            tools/ci_changes.sh < /tmp/changed
+          else
+            tools/ci_changes.sh --all
+          fi | tee -a "$GITHUB_OUTPUT"
+
+  repo:
+    # Cheap checks of the whole tree, on every run: no story audio (R9).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No story audio in the repo (R9)
+        run: |
+          audio=$(git ls-files | grep -iE '\.(mp3|m4a|m4b|aac|wav|aif|aiff|aifc|caf|flac|ogg|oga|opus|wma|alac)$|(^|/)stories\.(bin|json)$' || true)
+          if [ -n "$audio" ]; then
+            echo "Audio or a story image is tracked; story audio never goes in the repo:"
+            echo "$audio"
+            exit 1
+          fi
+
   muse-avatar:
     # Fast host-side checks of the Muse app: Tamy's renderer, the activity logic.
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.muse == 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +104,8 @@ jobs:
 
   muse-build:
     runs-on: ubuntu-latest
-    needs: muse-avatar
+    needs: [changes, muse-avatar]
+    if: needs.changes.outputs.muse == 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,39 +134,28 @@ jobs:
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/bootloader/*.bin
             third_party/muse-gadget-sdk/esp32/build-muse-waveshare-s3-175c-tamy/partition_table/*.bin
 
-  sleepcast-tests:
-    # sleepcast's host tests under ASan and UBSan, and no story audio tracked.
+  app-tests:
+    # An app's host tests (apps/<app>/tests/) under ASan and UBSan.
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: tools/lab sleepcast test
-      - name: No story audio in the repo (R9)
-        run: |
-          audio=$(git ls-files | grep -iE '\.(mp3|m4a|m4b|aac|wav|aif|aiff|aifc|caf|flac|ogg|oga|opus|wma|alac)$|(^|/)stories\.(bin|json)$' || true)
-          if [ -n "$audio" ]; then
-            echo "Audio or a story image is tracked; story audio never goes in the repo:"
-            echo "$audio"
-            exit 1
-          fi
-
-  apps-matrix:
-    # The plain ESP-IDF apps that opt in (APP_CI=1), the template included.
-    runs-on: ubuntu-latest
-    outputs:
-      apps: ${{ steps.list.outputs.apps }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: list
-        run: echo "apps=$(tools/lab list --ci-json)" >> "$GITHUB_OUTPUT"
-
-  apps:
-    runs-on: ubuntu-latest
-    needs: apps-matrix
-    if: needs.apps-matrix.outputs.apps != '[]'
+    needs: changes
+    if: needs.changes.outputs.tests != '[]'
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(needs.apps-matrix.outputs.apps) }}
+        app: ${{ fromJSON(needs.changes.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/lab ${{ matrix.app }} test
+
+  apps:
+    # The plain ESP-IDF apps that opt in (APP_CI=1) and changed, the template included.
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.changes.outputs.apps) }}
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.app }} for the Waveshare 1.75C
