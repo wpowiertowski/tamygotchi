@@ -55,7 +55,7 @@ Toolchains live under `~/Developer` (ESP-IDF in `~/Developer/esp/esp-idf-v6`, to
 - Work on a branch and open a pull request; keep CI green (`.github/workflows/firmware.yml` builds Muse and every app with `APP_CI=1`).
 - CI runs only what a change touches (`tools/ci_changes.sh`, tested by `tools/ci_changes_test.sh`):
   - Markdown-only changes start nothing.
-  - An app's files run that app's jobs: its build, and its host tests if it has `tests/`.
+  - An app's files run that app's jobs: its build, any variants its `app.env` lists in `APP_CI_VARIANTS` (sleepcast's `no-touch`), and its host tests if it has `tests/`.
   - `apps/muse/`, `third_party/` and `.gitmodules` run Muse's jobs.
   - Anything shared or unknown runs everything: `tools/`, `components/`, `.github/`, `requirements.txt`.
   - A new top-level area needs a rule there, or it runs everything.

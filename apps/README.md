@@ -16,6 +16,8 @@ Every `apps/<name>/` has:
   APP_TARGET=esp32s3
   APP_BOARD=waveshare-s3-175c
   APP_CI=1                      # 1: CI builds it
+  APP_CI_VARIANTS=no-touch      # optional: CI also builds `tools/lab <app> build --no-touch`
+                                # (each variant v: `build --v`, in build/<app>-v/)
   ```
 
 - **`app.sh`**, executable. Its first argument is the command; `help` lists the commands, and `setup` (run by `tools/lab setup`) prepares anything the app needs, or nothing. It sources `tools/env.sh` (`here`, `py`, `die`, `use_idf`, `LAB_IDF`).
