@@ -25,6 +25,15 @@ typedef enum {
 /* Hold the CPU at least at this level until it's set again. */
 void sc_power_level(sc_power_t level);
 
+/* USB power on or off: on, the board stays out of light sleep, so a computer
+ * can see it (its USB doesn't answer from light sleep). */
+void sc_power_usb(bool present);
+
+/* A computer is plugged in but hasn't taken the port (no SOF): its first try
+ * came while the board slept. Detach and attach again (the D+ pull-up off for
+ * a moment), so it enumerates afresh. */
+void sc_power_usb_reattach(void);
+
 /* A line for the console's >pm: the clock now, and the time spent in each
  * power mode since boot (CONFIG_PM_PROFILING), printed to stdout. */
 void sc_power_report(char *line, size_t len);

@@ -10,6 +10,10 @@
 # nothing generated lands in the app's directory except managed_components/
 # (ignored) and dependencies.lock (committed). ESP-IDF comes from LAB_IDF
 # unless one is already active.
+#
+# A build variant: an app.sh may point bdir elsewhere and set IDF_APP_DEFAULTS
+# to its sdkconfig defaults files (";"-separated, relative to the app), e.g.
+# "sdkconfig.defaults;sdkconfig.no-touch" (apps/sleepcast/app.sh).
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/env.sh"
 
@@ -46,7 +50,10 @@ idf() {
     fi
     command -v idf.py >/dev/null 2>&1 || die "idf.py not found after activating ESP-IDF"
     mkdir -p "$bdir"
-    idf.py -C "$app_dir" -B "$bdir" -D SDKCONFIG="$bdir/sdkconfig" -D IDF_TARGET="$APP_TARGET" "$@"
+    local defaults=()
+    [ -n "${IDF_APP_DEFAULTS:-}" ] && defaults=(-D "SDKCONFIG_DEFAULTS=$IDF_APP_DEFAULTS")
+    idf.py -C "$app_dir" -B "$bdir" -D SDKCONFIG="$bdir/sdkconfig" -D IDF_TARGET="$APP_TARGET" \
+        ${defaults[@]+"${defaults[@]}"} "$@"
 }
 
 idf_app_main() {
@@ -71,7 +78,7 @@ idf_app_main() {
         clean)
             [ -n "$APP_NAME" ] || die "app.env has no APP_NAME"
             rm -rf "$bdir"
-            echo "removed build/$APP_NAME"
+            echo "removed ${bdir#"$here"/}"
             ;;
         *) idf_app_usage >&2; die "unknown command: $cmd" ;;
     esac

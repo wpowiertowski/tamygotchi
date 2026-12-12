@@ -15,9 +15,14 @@ S0 to S4: the app boots to a black screen. BOOT or a tap plays a story at random
 tools/lab sleepcast build
 tools/lab sleepcast test      # host tests (the state machine) under ASan and UBSan
 tools/lab sleepcast flash     # over sleepcast: keeps the stories; from another app: --wipe (ask first)
+tools/lab sleepcast flash --no-touch     # the same, touch off: only BOOT plays (see below)
 tools/lab sleepcast stories ~/Stories    # re-encode a folder of audio and write it to the board
 tools/lab sleepcast monitor
 ```
+
+**Touch on or off.** `--no-touch` with `build`, `flash`, `monitor`, `size` or `clean` is the touch-off build: taps do nothing, only BOOT plays a story and brings the moon, and the touch controller sleeps from boot. It builds in `build/sleepcast-no-touch/`, apart from the usual one; flashing either over the other keeps the stories. The board says which it runs at boot (`touch on` or `touch off`) and in `>status` (`touch=`).
+
+**USB.** Plugged into a computer while asleep, the board wasn't seen until something woke it. It now checks for USB power every 10 s (`CONFIG_SC_USB_CHECK_MS`) and stays out of light sleep while it's there, re-presenting itself to the computer if it isn't picked up; so a computer sees it within about 10 s of plugging in. `>status` shows `usb=1`.
 
 sleepcast owns the whole flash (docs/FLASH_MAP.md): table at 0x8000, `nvs` at 0x9000, the app at 0x10000, `stories` from 0x410000 to the 32 MB end (28 MB, about 2 hours at 32 kbps). `tools/lab sleepcast flash` writes the bootloader, the table and the app, never `nvs` or `stories`; switching the board from another app to sleepcast erases everything first (`--wipe`), so nothing of Muse stays. Stories have their own command, below.
 
@@ -44,7 +49,9 @@ Any format ffmpeg reads (MP3, M4A/AAC, WAV, FLAC, Ogg, AIFF; video files give th
 
 | Option | Default | What |
 |---|---|---|
+| `CONFIG_SC_TOUCH` | y | the touch screen; off (`--no-touch`), only BOOT plays and the touch controller sleeps |
 | `CONFIG_SC_TAP_TO_PLAY` | y | a tap on the screen while idle starts a story too (owner: yes); off, a tap only shows the moon |
+| `CONFIG_SC_USB_CHECK_MS` | 10000 | how often, idle and dark, it looks for USB power (the owner's 10 s) |
 | `CONFIG_SC_VOLUME_CEILING` | 46 | the loudest a story may play, in percent (0.5 dB a point), until the parent sets it; 40 until the owner's +15 % |
 | `CONFIG_SC_FADE_IN_MS` / `CONFIG_SC_FADE_OUT_MS` | 2000 / 3000 | fades in and out |
 | `CONFIG_SC_GLYPH_MS` | 60000 | how long the moon glows after BOOT or a touch (the owner's minute), at least: it glows the whole time a story plays |

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "driver/usb_serial_jtag.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -37,7 +38,19 @@ static const char *TAG = "sleepcast";
 
 #define POLL_MS 10
 
+#if CONFIG_SC_TOUCH
+#define SC_TOUCH_ON true
+#else
+#define SC_TOUCH_ON false
+#endif
+
+#define USB_REATTACH_MS 2000   /* USB power this long with no computer talking: reattach once */
+#define USB_SOON_MS 500        /* idle wait while a reattach is due */
+
 static sc_state_t s_state;
+static bool s_usb;             /* USB power, as last read */
+static bool s_usb_kicked;      /* reattached since it came */
+static uint32_t s_usb_since, s_usb_checked;
 static int s_story = -1;   /* the story picked last */
 static QueueHandle_t s_player_events;
 static TaskHandle_t s_main;
@@ -111,13 +124,39 @@ static void step(sc_event_t ev)
     }
 }
 
+/* USB power, read from the PMU every CONFIG_SC_USB_CHECK_MS: while it's
+ * there, no light sleep, so a computer sees the board; if one doesn't take
+ * the port within USB_REATTACH_MS, detach and attach once. */
+static void usb_watch(uint32_t now)
+{
+    if (!s_usb_checked || now - s_usb_checked >= CONFIG_SC_USB_CHECK_MS) {
+        s_usb_checked = now ? now : 1;
+        bool usb = sc_board_vbus();
+        if (usb != s_usb) {
+            s_usb = usb;
+            s_usb_since = now;
+            s_usb_kicked = false;
+            sc_power_usb(usb);
+            ESP_LOGI(TAG, "USB power %s", usb ? "in: staying out of light sleep" : "out: light sleep again");
+        }
+    }
+    if (s_usb && !s_usb_kicked && now - s_usb_since >= USB_REATTACH_MS) {
+        s_usb_kicked = true;
+        if (!usb_serial_jtag_is_connected()) {
+            ESP_LOGI(TAG, "USB power but no computer talking: reattaching");
+            sc_power_usb_reattach();
+        }
+    }
+}
+
 static void command(sc_cmd_t cmd)
 {
     char detail[160];
     switch (cmd) {
     case SC_CMD_STATUS:
-        snprintf(detail, sizeof(detail), "mode=%s glyph=%d glyphs=%u stories=%d story=%d", sc_mode_name(s_state.mode),
-                 s_state.glyph, (unsigned)s_state.glyph_count, sc_store_count(), s_story + 1);
+        snprintf(detail, sizeof(detail), "mode=%s glyph=%d glyphs=%u stories=%d story=%d touch=%s usb=%d",
+                 sc_mode_name(s_state.mode), s_state.glyph, (unsigned)s_state.glyph_count, sc_store_count(),
+                 s_story + 1, SC_TOUCH_ON ? "on" : "off", s_usb);
         sc_console_answer("status", ESP_OK, detail);
         break;
     case SC_CMD_PLAY:
@@ -205,8 +244,9 @@ void app_main(void)
         .fade_out_ms = CONFIG_SC_FADE_OUT_MS,
     };
     sc_state_init(&s_state, &cfg, now_ms());
-    ESP_LOGI(TAG, "up: %s; tap to play %s, ceiling %d%%, fades %d/%d ms", sc_mode_name(s_state.mode),
-             cfg.tap_to_play ? "on" : "off", CONFIG_SC_VOLUME_CEILING, CONFIG_SC_FADE_IN_MS, CONFIG_SC_FADE_OUT_MS);
+    ESP_LOGI(TAG, "up: %s; touch %s, tap to play %s, ceiling %d%%, fades %d/%d ms", sc_mode_name(s_state.mode),
+             SC_TOUCH_ON ? "on" : "off (BOOT only)", cfg.tap_to_play ? "on" : "off", CONFIG_SC_VOLUME_CEILING,
+             CONFIG_SC_FADE_IN_MS, CONFIG_SC_FADE_OUT_MS);
 
     for (;;) {
         sc_button_t b = sc_board_poll_buttons();
@@ -228,16 +268,18 @@ void app_main(void)
         command(sc_console_take());
         step(SC_EV_TICK);
         sc_ui_tick(now_ms());
+        usb_watch(now_ms());
 
         /* 80 MHz while a story is on, no more (sc_power). With the moon only
          * glowing, the CPU drops to its idle clock between polls every 10 ms.
          * Idle and dark, buttons up: it sleeps until a button, a touch, the
-         * player or the console wakes it. */
+         * player or the console wakes it, or the USB check is due. */
         bool idle = s_state.mode == SC_IDLE && !s_state.glyph && !sc_ui_busy() && sc_board_buttons_up();
         sc_power_level(s_state.mode != SC_IDLE ? SC_POWER_AUDIO : SC_POWER_IDLE);
         if (idle) {
             sc_board_arm_wake();
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            const uint32_t wait = s_usb && !s_usb_kicked ? USB_SOON_MS : CONFIG_SC_USB_CHECK_MS;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));
         } else {
             vTaskDelay(pdMS_TO_TICKS(POLL_MS));
         }

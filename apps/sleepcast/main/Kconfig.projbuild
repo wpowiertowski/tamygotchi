@@ -1,7 +1,17 @@
 menu "sleepcast"
 
+    config SC_TOUCH
+        bool "Touch screen"
+        default y
+        help
+            Off (`tools/lab sleepcast build|flash --no-touch`, owner
+            2026-12-12): taps do nothing, and only BOOT plays a story and
+            brings the moon; the touch controller (CST9217) is put in its deep
+            sleep (0xD1 0x05) at boot and stays there.
+
     config SC_TAP_TO_PLAY
         bool "A tap on the screen while idle starts a story"
+        depends on SC_TOUCH
         default y
         help
             R1: the BOOT button always starts and stops a story. With this,
@@ -73,6 +83,17 @@ menu "sleepcast"
             measured 2026-12-08, the MP3 decoder takes 16 % of real time at
             80 MHz and the moon draws in 54 ms. 160 or 240 only buy speed
             nobody hears. Must be 80, 160 or 240.
+
+    config SC_USB_CHECK_MS
+        int "How often to look for USB power (ms)"
+        range 1000 60000
+        default 10000
+        help
+            Idle and dark, the board light-sleeps, and a computer plugged in
+            then doesn't see it (2026-12-12). So it wakes this often to ask
+            the PMU whether USB power is there; while it is, it stays out of
+            light sleep (power is free) and the USB port works. The owner chose
+            10 s: at worst that long before a computer sees it.
 
     config SC_GLYPH_MS
         int "How long the moon glows after a press or a touch, at least (ms)"

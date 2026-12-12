@@ -190,6 +190,12 @@ void sc_board_set_wake(void (*on_wake)(void))
     s_on_wake = on_wake;
 }
 
+bool sc_board_vbus(void)
+{
+    uint8_t st1 = 0;
+    return pmu_rd(REG_STATUS1, &st1) == ESP_OK && (st1 & 0x20);
+}
+
 bool sc_board_buttons_up(void)
 {
     return !s_boot.down && !s_pwr.down;
