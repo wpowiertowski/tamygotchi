@@ -25,7 +25,6 @@ jobs:
     outputs:
       muse: ${{ steps.which.outputs.muse }}
       apps: ${{ steps.which.outputs.apps }}
-      builds: ${{ steps.which.outputs.builds }}
       tests: ${{ steps.which.outputs.tests }}
     steps:
       - uses: actions/checkout@v4
@@ -153,19 +152,17 @@ jobs:
       - run: tools/lab ${{ matrix.app }} test
 
   apps:
-    # The plain ESP-IDF apps that opt in (APP_CI=1) and changed, the template
-    # included, each with its variants (APP_CI_VARIANTS: sleepcast's no-touch).
-    name: apps (${{ matrix.dir }})
+    # The plain ESP-IDF apps that opt in (APP_CI=1) and changed, the template included.
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.apps != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.builds) }}
+        app: ${{ fromJSON(needs.changes.outputs.apps) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build ${{ matrix.dir }} for the Waveshare 1.75C
+      - name: Build ${{ matrix.app }} for the Waveshare 1.75C
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.0.3
@@ -173,13 +170,13 @@ jobs:
           path: apps/${{ matrix.app }}
           # Built as root in the container: open the tree up for the upload.
           command: >-
-            ../../tools/lab ${{ matrix.app }} build ${{ matrix.flags }} || rc=1;
+            ../../tools/lab ${{ matrix.app }} build || rc=1;
             chmod -R a+rwX ../..; exit ${rc:-0}
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.dir }}
+          name: firmware-${{ matrix.app }}
           path: |
-            build/${{ matrix.dir }}/*.bin
-            build/${{ matrix.dir }}/flash_args
-            build/${{ matrix.dir }}/bootloader/*.bin
-            build/${{ matrix.dir }}/partition_table/*.bin
+            build/${{ matrix.app }}/*.bin
+            build/${{ matrix.app }}/flash_args
+            build/${{ matrix.app }}/bootloader/*.bin
+            build/${{ matrix.app }}/partition_table/*.bin
