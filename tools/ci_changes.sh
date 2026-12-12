@@ -3,6 +3,10 @@
 # paths come on stdin, one a line; it prints GitHub outputs:
 #   muse=true|false   the Muse jobs (Tamy's avatar, the SDK build)
 #   apps=[...]        the ESP-IDF apps to build (of `tools/lab list --ci-json`)
+#   builds=[...]      their builds, for the build matrix: {app, flags, dir} for
+#                     the usual build, and one more per variant the app's
+#                     app.env lists in APP_CI_VARIANTS (variant v: built with
+#                     `tools/lab <app> build --v`, in build/<app>-v/)
 #   tests=[...]       of those, the ones with host tests (apps/<app>/tests/)
 #
 # The rules, path by path:
@@ -51,10 +55,22 @@ json() {   # the CI apps in $1, in the list's order, as a JSON array
     done
     printf '[%s]' "${out#,}"
 }
+builds() {   # the builds of the CI apps in $1, variants after each app's usual one
+    local out='' a v
+    for a in $ci_apps; do
+        [[ $1 == *" $a "* ]] || continue
+        out="$out,{\"app\":\"$a\",\"flags\":\"\",\"dir\":\"$a\"}"
+        for v in $( (. "$here/apps/$a/app.env" && printf '%s' "${APP_CI_VARIANTS:-}") ); do
+            out="$out,{\"app\":\"$a\",\"flags\":\"--$v\",\"dir\":\"$a-$v\"}"
+        done
+    done
+    printf '[%s]' "${out#,}"
+}
 tested=' '
 for a in $want; do
     [ -d "$here/apps/$a/tests" ] && tested="$tested$a "
 done
 echo "muse=$([ $muse = 1 ] && echo true || echo false)"
 echo "apps=$(json "$want")"
+echo "builds=$(builds "$want")"
 echo "tests=$(json "$tested")"
