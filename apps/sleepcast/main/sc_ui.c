@@ -41,6 +41,8 @@ typedef enum {
 #define CO5300_SLPOUT 0x11
 #define CO5300_BRIGHTNESS 0x51
 #define PANEL_SETTLE_MS 120   /* after sleep in or out, before the next command (as Muse waits) */
+#define CST9217_MODE 0xD1
+#define CST9217_DEEP_SLEEP 0x05   /* answers only its reset line after: Muse's screen-off on this board */
 
 /* The touch controller (CST9217) is left in its normal mode while dark: a
  * touch has to pull INT low to wake the board. Its explicit modes don't allow
@@ -52,7 +54,9 @@ typedef enum {
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_touch_handle_t s_tp;
+#if CONFIG_SC_TOUCH
 static lv_indev_t *s_indev;
+#endif
 static lv_obj_t *s_moon;
 static lv_image_dsc_t s_moon_dsc;
 static atomic_bool s_tapped;
@@ -103,6 +107,7 @@ static void on_click(lv_event_t *e)
     atomic_store(&s_tapped, true);
 }
 
+#if CONFIG_SC_TOUCH
 /* The touch line's interrupt (the LVGL adapter's ISR calls it). While dark
  * the line is a level-triggered wake source: take it once and tell main. */
 static void IRAM_ATTR on_touch_irq(esp_lcd_touch_handle_t tp, void *ctx)
@@ -117,10 +122,11 @@ static void IRAM_ATTR on_touch_irq(esp_lcd_touch_handle_t tp, void *ctx)
         }
     }
 }
+#endif
 
 /* Dark: LVGL stops (task and tick: light sleep can come), the panel sleeps,
- * and the touch line becomes a wake source. A touch on it fires on_touch_irq
- * once. */
+ * and with touch on, the touch line becomes a wake source. A touch on it
+ * fires on_touch_irq once. */
 static void go_dark(void)
 {
     if (atomic_load(&s_dark)) {
@@ -132,8 +138,10 @@ static void go_dark(void)
     }
     panel_sleep(true);
     atomic_store(&s_dark, true);
+#if CONFIG_SC_TOUCH
     gpio_wakeup_enable(BSP_LCD_TOUCH_INT, GPIO_INTR_LOW_LEVEL);
     gpio_intr_enable(BSP_LCD_TOUCH_INT);
+#endif
 }
 
 /* And back: the panel awake, the touch line as the touch driver set it
@@ -144,11 +152,15 @@ static void wake(void)
         return;
     }
     atomic_store(&s_dark, false);
+#if CONFIG_SC_TOUCH
     gpio_intr_disable(BSP_LCD_TOUCH_INT);
     gpio_wakeup_disable(BSP_LCD_TOUCH_INT);
+#endif
     panel_sleep(false);
+#if CONFIG_SC_TOUCH
     gpio_set_intr_type(BSP_LCD_TOUCH_INT, GPIO_INTR_NEGEDGE);
     gpio_intr_enable(BSP_LCD_TOUCH_INT);
+#endif
     if (s_paused && esp_lv_adapter_resume() == ESP_OK) {
         s_paused = false;
     }
@@ -164,8 +176,30 @@ static void round_area(lv_event_t *e)
     a->y2 |= 1;
 }
 
+#if !CONFIG_SC_TOUCH
+/* Touch off (CONFIG_SC_TOUCH=n): the CST9217 into deep sleep for good, as
+ * Muse puts it to sleep with the screen. Its INT line then stays high; a
+ * sample of it goes to the log. Only its reset line would wake it. */
+static void touch_off(void)
+{
+    const uint8_t mode = CST9217_DEEP_SLEEP;
+    esp_err_t err = esp_lcd_panel_io_tx_param(s_tp->io, CST9217_MODE, &mode, 1);
+    int low = 0;
+    for (int i = 0; i < 20; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        low += !gpio_get_level(BSP_LCD_TOUCH_INT);
+    }
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "touch off: CST9217 in deep sleep (INT low %d of 20)", low);
+    } else {
+        ESP_LOGW(TAG, "touch off: CST9217 didn't take deep sleep (%s)", esp_err_to_name(err));
+    }
+}
+#endif
+
 /* bsp_display_start(), step for step, keeping the panel IO handle the BSP
- * keeps to itself: the panel's sleep needs it. */
+ * keeps to itself: the panel's sleep needs it. With touch off, the touch
+ * controller is set up only to be put to sleep, and LVGL gets no input. */
 static lv_display_t *display_start(void)
 {
     const esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
@@ -206,9 +240,16 @@ static lv_display_t *display_start(void)
     if (bsp_touch_new(&touch_cfg, &s_tp) != ESP_OK) {
         return NULL;
     }
+#if CONFIG_SC_TOUCH
     const esp_lv_adapter_touch_config_t tp_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, s_tp);
     s_indev = esp_lv_adapter_register_touch(&tp_cfg);
-    if (!s_indev || esp_lv_adapter_start() != ESP_OK) {
+    if (!s_indev) {
+        return NULL;
+    }
+#else
+    touch_off();
+#endif
+    if (esp_lv_adapter_start() != ESP_OK) {
         return NULL;
     }
     return disp;
@@ -262,10 +303,12 @@ esp_err_t sc_ui_init(void)
     bsp_display_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "moon");
 
+#if CONFIG_SC_TOUCH
     const esp_lv_adapter_touch_callbacks_t cbs = { .on_interrupt = on_touch_irq };
     if (esp_lv_adapter_set_touch_callbacks(s_indev, &cbs) != ESP_OK) {
         ESP_LOGW(TAG, "no touch callback: a tap won't wake the dark screen");
     }
+#endif
     go_dark();
     return ESP_OK;
 }

@@ -1,0 +1,4 @@
+# Touch off: only BOOT plays a story and brings the moon; the touch
+# controller sleeps for good. `tools/lab sleepcast build|flash --no-touch`
+# adds this to sdkconfig.defaults, in build/sleepcast-no-touch/.
+# CONFIG_SC_TOUCH is not set

@@ -43,12 +43,29 @@ sc_stories() {
         write-flash "$offset" "$out/stories.bin"
 }
 
+# --no-touch, on any command: the touch-off build (sdkconfig.no-touch on top
+# of sdkconfig.defaults: only BOOT plays, the touch controller asleep), in
+# build/sleepcast-no-touch/, so the two builds never mix.
+args=()
+for a in "$@"; do
+    if [ "$a" = --no-touch ]; then
+        bdir=$here/build/sleepcast-no-touch
+        IDF_APP_DEFAULTS="sdkconfig.defaults;sdkconfig.no-touch"
+    else
+        args+=("$a")
+    fi
+done
+set -- ${args[@]+"${args[@]}"}
+
 case ${1:-help} in
     test) sc_test ;;
     stories) shift; sc_stories "$@" ;;
     help|-h|--help)
         idf_app_main help
         echo
+        echo "  --no-touch         with build, flash, monitor, size, clean: the touch-off build"
+        echo "                     (only BOOT plays a story and brings the moon; the touch"
+        echo "                     controller sleeps), in build/sleepcast-no-touch/"
         echo "  test               host tests (tests/*_test.c) under ASan and UBSan"
         echo "  stories DIR [port] [--pack-only]"
         echo "                     every audio file in DIR (any format ffmpeg reads) as MP3 for the"

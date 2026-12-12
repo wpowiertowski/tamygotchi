@@ -28,6 +28,9 @@ void sc_board_power(char *line, size_t len);
  * released. */
 sc_button_t sc_board_poll_buttons(void);
 
+/* USB power present (the PMU's VBUS good). false if the PMU doesn't answer. */
+bool sc_board_vbus(void);
+
 /* Both buttons released (debounced): the board may sleep. */
 bool sc_board_buttons_up(void);
 
