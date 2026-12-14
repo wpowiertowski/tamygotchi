@@ -7,16 +7,18 @@
 #include "driver/temperature_sensor.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "lab_pmu.h"
 
 static const char *TAG = "sc_board";
 
 #define BOOT_GPIO GPIO_NUM_0   /* active low */
 #define PWR_GPIO GPIO_NUM_3    /* high while PWR is held, through a BSS138 */
 
-/* AXP2101 (I2C 0x34): the rail enables (DESIGN.md, hardware used). */
+/* AXP2101 (I2C 0x34). Its power outputs are components/lab_pmu's; the two
+ * enable registers are here only for sc_board_power() to read. */
 #define AXP2101_ADDR 0x34
-#define REG_DCDC_ONOFF 0x80    /* bit 0: DCDC1, VCC3V3 (the ESP32 itself) */
-#define REG_LDO_ONOFF0 0x90    /* bit 0: ALDO1, A3V3 (the codecs) */
+#define REG_DCDC_ONOFF 0x80
+#define REG_LDO_ONOFF0 0x90
 #define REG_STATUS1 0x00       /* bit 5: VBUS good; bit 3: battery present */
 #define REG_STATUS2 0x01       /* bits 6:5 = 01: charging; bits 2:0: the charger's state */
 #define REG_ADC_ENABLE 0x30    /* bit 0: battery voltage */
@@ -68,24 +70,18 @@ static esp_err_t pmu_check(void)
     };
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bsp_i2c_get_handle(), &cfg, &pmu), TAG, "PMU device");
     s_pmu = pmu;
-    uint8_t dcdc = 0, ldo = 0;
-    esp_err_t err = pmu_rd(REG_DCDC_ONOFF, &dcdc);
-    if (err == ESP_OK) {
-        err = pmu_rd(REG_LDO_ONOFF0, &ldo);
-    }
+    uint8_t st1 = 0;
+    esp_err_t err = pmu_rd(REG_STATUS1, &st1);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "AXP2101 not responding (%s)", esp_err_to_name(err));
         i2c_master_bus_rm_device(pmu);
         s_pmu = NULL;
         return err;
     }
-    ESP_LOGI(TAG, "AXP2101 rails: DCDC %02x (DCDC1 %s), LDO %02x (ALDO1 %s)", dcdc, dcdc & 1 ? "on" : "off", ldo,
-             ldo & 1 ? "on" : "off");
-    if (!(ldo & 1)) {
-        /* The codecs' rail. Nothing else is touched: DCDC1 powers the chip. */
-        const uint8_t on[2] = { REG_LDO_ONOFF0, (uint8_t)(ldo | 1) };
-        err = i2c_master_transmit(pmu, on, sizeof(on), 100);
-        ESP_LOGI(TAG, "ALDO1 switched on: %s", esp_err_to_name(err));
+    /* Only the ESP32's rail and the codecs': every other output off. */
+    err = lab_pmu_keep_rails(bsp_i2c_get_handle(), LAB_RAIL_ALDO1);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "power outputs not set (%s)", esp_err_to_name(err));
     }
     /* PWR is the stop button: it switches the board off only when held its
      * longest, 10 s (as Muse sets it), not by a long press at bedtime. */

@@ -41,6 +41,7 @@ Toolchains live under `~/Developer` (ESP-IDF in `~/Developer/esp/esp-idf-v6`, to
 - **C** for anything touching ESP-IDF, the BSP or LVGL (matches upstream, so snippets paste in). **C++** is fine for app logic; no exceptions or RTTI unless needed; wrap C headers in `extern "C"` (`docs/KNOWLEDGE_BASE.md` §6).
 - Warnings are errors: ESP-IDF builds apps with `-Werror -Wall -Wextra`. The firmware's GCC warns where a host's clang doesn't; check with it (`tools/lab muse preview` does for the avatar).
 - Where logic can run on the host, give it a host test under ASan and UBSan, and run it in CI (`apps/muse/tests/activity_test.c` is the example).
+- Every `idf` app switches off the power outputs it doesn't need, at every start (`lab_pmu_keep_rails()`, `components/lab_pmu`; the template does it).
 - Keep scripts small and explicit; `bash -n` them; no shims for old commands, update the docs instead.
 
 ## Safety

@@ -4,14 +4,15 @@
 # audio and writes it to the board. `tools/lab sleepcast help` lists them.
 . "$(dirname "$0")/../../tools/lib/idf_app.sh"
 
-# Each tests/*_test.c against main/'s plain-C modules (no ESP-IDF headers).
+# Each tests/*_test.c against main/'s plain-C modules (no ESP-IDF headers),
+# and the tests of the shared component it uses.
 sc_test() {
-    local out=$here/build/sleepcast-tests t name
+    local out=$here/build/sleepcast-tests pmu=$here/components/lab_pmu t name
     mkdir -p "$out"
-    for t in "$app_dir"/tests/*_test.c; do
+    for t in "$app_dir"/tests/*_test.c "$pmu"/tests/*_test.c; do
         name=$(basename "$t" .c)
         cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I "$app_dir/main" "$t" "$app_dir/main/sc_state.c" "$app_dir/main/sc_moon.c" "$app_dir/main/sc_pick.c" -lm -o "$out/$name"
+            -I "$app_dir/main" -I "$pmu/include" "$t" "$app_dir/main/sc_state.c" "$app_dir/main/sc_moon.c" "$app_dir/main/sc_pick.c" -lm -o "$out/$name"
         "$out/$name"
     done
 }
