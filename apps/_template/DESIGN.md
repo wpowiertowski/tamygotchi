@@ -21,6 +21,7 @@ Dated, newest last.
 | Part | How | Status |
 |---|---|---|
 | Display (CO5300, QSPI) | BSP `bsp_display_start()`, LVGL | [V] builds |
+| Power chip (AXP2101, I2C) | `lab_pmu_keep_rails()`: only the ESP32's and the codecs' outputs on | [V] builds; [V] on the board in sleepcast |
 
 ## Milestones
 

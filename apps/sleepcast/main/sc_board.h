@@ -16,7 +16,8 @@ typedef enum {
     SC_BTN_PWR,    /* top, GPIO 3 high while held: stop; also the PMU's power key (off held 10 s) */
 } sc_button_t;
 
-/* I2C, the PMU check (ALDO1 on for the codecs), the button GPIOs. */
+/* I2C, the PMU (only the ESP32's and the codecs' outputs on: lab_pmu), the
+ * mics off, the button GPIOs. */
 esp_err_t sc_board_init(void);
 
 /* A line about power for the console's >power: the chip's temperature, USB

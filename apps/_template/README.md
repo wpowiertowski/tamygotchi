@@ -26,6 +26,10 @@ if (err != ESP_OK) {
 }
 ```
 
+## Power outputs
+
+`main.c` starts with `lab_pmu_keep_rails()` (`components/lab_pmu`): the power chip comes up with all its outputs on, and only two feed anything on this board. Keep the call, first thing after the I2C bus. `LAB_RAIL_ALDO1` is the audio codecs' output; leave it on for now even without audio (`lab_pmu.h` says why). Nothing here puts the panel, touch controller or codecs to sleep: for an app that runs on battery, see sleepcast (docs/KNOWLEDGE_BASE.md §7, "Panel sleep" and "Codecs at rest").
+
 ## Panel gotchas
 
 From docs/KNOWLEDGE_BASE.md §7 and the BSP:

@@ -24,6 +24,7 @@ Every `apps/<name>/` has:
 - **`README.md`**: what the app does and how to run it.
 - **`DESIGN.md`**: requirements, dated decisions, the hardware it uses, milestones, open questions; status tags [V], [S], [A] as in `docs/KNOWLEDGE_BASE.md`.
 - **Flash**: the app owns the whole flash ([`docs/FLASH_MAP.md`](../docs/FLASH_MAP.md)): its own partition table (the template's: table 0x8000, `nvs` 0x9000, app 0x10000), its own NVS namespaces, never erasing NVS on errors. `tools/lab` wipes the board when switching to it from another app (`--wipe`).
+- **Power outputs**: at every start, switch off the power chip's outputs the app doesn't need (`lab_pmu_keep_rails()`, `components/lab_pmu`). It powers up with all of them on and remembers the last setting until it loses power, so a board's past decides otherwise. The template does this; Muse's SDK has its own.
 - **`APP_PROJECT`** (optional): the project name its images carry, when it isn't `APP_NAME` (Muse's is `muse-gadget`); `tools/lab` tells the apps on a board apart by it.
 
 ## The two kinds
