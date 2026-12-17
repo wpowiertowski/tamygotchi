@@ -34,7 +34,6 @@ int main(void)
         CHECK(s * 10 >= pct && (s - 1) * 10 < pct + (pct == 0 ? 10 : 0));   /* 10 % a segment */
         last = s;
     }
-    CHECK((SC_RING_COLOUR & 0xFF) == 0);   /* no blue (R5) */
     CHECK(SC_RING_SEGMENTS * 36 == 360);
     if (s_fails) {
         fprintf(stderr, "%d check(s) failed\n", s_fails);

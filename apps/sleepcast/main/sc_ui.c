@@ -309,7 +309,9 @@ static void make_ring(lv_obj_t *screen)
     lv_obj_set_style_pad_all(s_ring, 0, LV_PART_MAIN);
     lv_obj_set_style_arc_opa(s_ring, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_ring, RING_WIDTH, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_ring, lv_color_hex(SC_RING_COLOUR), LV_PART_INDICATOR);
+    /* The stars' dark orange (owner: darker, to match), from the moon's own
+     * palette, which moon_test checks has no blue. */
+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(SC_MOON_PALETTE[SC_MOON_STAR]), LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_ring, false, LV_PART_INDICATOR);
     lv_obj_set_clickable(s_ring, false);
     lv_obj_set_hidden(s_ring, true);

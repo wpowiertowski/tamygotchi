@@ -9,8 +9,7 @@
 extern "C" {
 #endif
 
-#define SC_RING_SEGMENTS 10        /* 36 degrees each */
-#define SC_RING_COLOUR 0xF0B400    /* warm yellow: no blue (R5); dim with the moon's brightness */
+#define SC_RING_SEGMENTS 10        /* 36 degrees each; its colour is the stars' (sc_ui) */
 
 /* The segments to show for a battery percentage: rounded up, so a nearly
  * empty battery still shows one, and only 0 % shows none. */
