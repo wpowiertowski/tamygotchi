@@ -23,6 +23,7 @@
 #include "sc_console.h"
 #include "sc_player.h"
 #include "sc_power.h"
+#include "sc_ring.h"
 #include "sc_state.h"
 #include "sc_store.h"
 #include "sc_ui.h"
@@ -47,7 +48,11 @@ static const char *TAG = "sleepcast";
 #define USB_REATTACH_MS 2000   /* USB power this long with no computer talking: reattach once */
 #define USB_SOON_MS 500        /* idle wait while a reattach is due */
 
+#define RING_EVERY_MS 60000   /* the battery ring re-read while a story plays */
+
 static sc_state_t s_state;
+static int s_ring = -1;           /* the segments shown, -1: hidden */
+static uint32_t s_ring_ms;
 static bool s_usb;             /* USB power, as last read */
 static bool s_usb_kicked;      /* reattached since it came */
 static uint32_t s_usb_since, s_usb_checked;
@@ -80,6 +85,29 @@ static void on_player_event(sc_event_t ev)
     wake_main();
 }
 
+/* The battery ring while a story plays (sc_ring.h): on, it reads the gauge
+ * and shows what it says (hidden if the PMU doesn't answer); off, hidden. */
+static void ring(bool on)
+{
+#if CONFIG_SC_BATTERY_RING
+    int seg = -1;
+    if (on) {
+        const int pct = sc_board_battery_pct();
+        seg = pct < 0 ? -1 : sc_ring_segments(pct);
+        s_ring_ms = now_ms();
+        if (seg != s_ring) {
+            ESP_LOGI(TAG, "battery %d%%: ring %d of %d", pct, seg, SC_RING_SEGMENTS);
+        }
+    }
+    if (seg != s_ring) {
+        sc_ui_ring(seg);
+        s_ring = seg;
+    }
+#else
+    (void)on;
+#endif
+}
+
 static void step(sc_event_t ev)
 {
     sc_mode_t was = s_state.mode;
@@ -90,6 +118,9 @@ static void step(sc_event_t ev)
                  act & SC_ACT_PLAY ? " +play" : "", act & SC_ACT_FADE_OUT ? " +fade" : "",
                  act & SC_ACT_STOP ? " +stop" : "", act & SC_ACT_PANEL_OFF ? " +dark" : "",
                  act & SC_ACT_DIM_OUT ? " +dim" : "");
+    }
+    if (act & SC_ACT_PLAY) {
+        ring(true);   /* before the moon is drawn: in its first frame */
     }
     if (act & SC_ACT_GLYPH_ON) {
         sc_ui_glyph(s_state.glyph_count);
@@ -112,9 +143,11 @@ static void step(sc_event_t ev)
     }
     if (act & SC_ACT_FADE_OUT) {
         sc_player_fade_out(CONFIG_SC_FADE_OUT_MS);
+        ring(false);   /* the story is ending */
     }
     if (act & SC_ACT_STOP) {
         sc_player_stop();
+        ring(false);
     }
     if (act & SC_ACT_DIM_OUT) {
         sc_ui_off(CONFIG_SC_FADE_OUT_MS);   /* a stop: the moon dims with the audio */
@@ -272,6 +305,9 @@ void app_main(void)
         step(SC_EV_TICK);
         sc_ui_tick(now_ms());
         usb_watch(now_ms());
+        if (s_ring >= 0 && now_ms() - s_ring_ms >= RING_EVERY_MS) {
+            ring(true);
+        }
 
         /* 80 MHz while a story is on, no more (sc_power). With the moon only
          * glowing, the CPU drops to its idle clock between polls every 10 ms.

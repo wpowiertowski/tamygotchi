@@ -29,6 +29,9 @@ void sc_board_power(char *line, size_t len);
  * released. */
 sc_button_t sc_board_poll_buttons(void);
 
+/* The battery, 0 to 100 % (the PMU's fuel gauge), or -1 if the PMU doesn't answer. */
+int sc_board_battery_pct(void);
+
 /* USB power present (the PMU's VBUS good). false if the PMU doesn't answer. */
 bool sc_board_vbus(void);
 

@@ -7,7 +7,7 @@ A bedside story player for a 5-year-old, on the Waveshare ESP32-S3-Touch-AMOLED-
 
 ## Status
 
-S0 to S4: the app boots to a black screen. BOOT or a tap plays a story at random, without repeats until every story has played (the round survives a power cut; new stories start a new one), fading in, with a pixel-art moon that fills the screen and glows slowly in dim amber while the story plays, and at least a minute; while it plays, BOOT or a tap only brings the moon back. PWR fades it out, and the moon dims to dark with it; then the board sleeps. With no stories on the board, BOOT only shows the moon: stories are the only sound it makes. To see the moon on the computer: `tools/lab sleepcast test`, then `build/sleepcast-tests/moon_test moon.ppm`. Next, S5: the owner listens and tunes the volume (DESIGN.md, milestones).
+S0 to S4: the app boots to a black screen. BOOT or a tap plays a story at random, without repeats until every story has played (the round survives a power cut; new stories start a new one), fading in, with a pixel-art moon that fills the screen and glows slowly in dim amber while the story plays, and at least a minute; while it plays, BOOT or a tap only brings the moon back. PWR fades it out, and the moon dims to dark with it; then the board sleeps. While a story plays, a yellow ring round the edge of the screen shows the battery, a tenth of the circle for every 10 %. With no stories on the board, BOOT only shows the moon: stories are the only sound it makes. To see the moon on the computer: `tools/lab sleepcast test`, then `build/sleepcast-tests/moon_test moon.ppm`. Next, S5: the owner listens and tunes the volume (DESIGN.md, milestones).
 
 ## Commands
 
@@ -54,6 +54,7 @@ Any format ffmpeg reads (MP3, M4A/AAC, WAV, FLAC, Ogg, AIFF; video files give th
 | `CONFIG_SC_USB_CHECK_MS` | 10000 | how often it looks for USB power while awake or on USB; asleep on battery it doesn't (PWR after plugging in) |
 | `CONFIG_SC_VOLUME_CEILING` | 46 | the loudest a story may play, in percent (0.5 dB a point), until the parent sets it; 40 until the owner's +15 % |
 | `CONFIG_SC_FADE_IN_MS` / `CONFIG_SC_FADE_OUT_MS` | 2000 / 3000 | fades in and out |
+| `CONFIG_SC_BATTERY_RING` | y | while a story plays, a yellow ring at the screen's edge shows the battery: 36° for every 10 %, rounded up |
 | `CONFIG_SC_GLYPH_MS` | 60000 | how long the moon glows after BOOT or a touch (the owner's minute), at least: it glows the whole time a story plays |
 | `CONFIG_SC_GLOW_MIN` / `CONFIG_SC_GLOW_MAX` | 4 / 14 | the moon's slow glow, as panel brightness in percent |
 | `CONFIG_SC_GLOW_PERIOD_MS` / `CONFIG_SC_GLOW_FADE_MS` | 4000 / 700 | one breath of the glow; its fades in and out |

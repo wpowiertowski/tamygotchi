@@ -28,6 +28,11 @@ void sc_ui_glyph(uint32_t count);
 /* The moon fades out over fade_ms; then the panel is dark and LVGL paused. */
 void sc_ui_off(uint32_t fade_ms);
 
+/* The battery ring (sc_ring.h): segments 0 to 10 shows it, -1 hides it. It
+ * glows and fades with the moon; set it before sc_ui_glyph() to have it in
+ * the moon's first frame. */
+void sc_ui_ring(int segments);
+
 /* Call every loop while awake: the glow and the fades. */
 void sc_ui_tick(uint32_t now_ms);
 

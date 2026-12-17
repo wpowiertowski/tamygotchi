@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "sc_moon.h"
+#include "sc_ring.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "sc_ui";
@@ -58,6 +59,7 @@ static esp_lcd_touch_handle_t s_tp;
 static lv_indev_t *s_indev;
 #endif
 static lv_obj_t *s_moon;
+static lv_obj_t *s_ring;     /* the battery ring, over the moon */
 static lv_image_dsc_t s_moon_dsc;
 static atomic_bool s_tapped;
 static atomic_bool s_dark;
@@ -289,6 +291,44 @@ static esp_err_t draw_moon(lv_obj_t *screen)
     return ESP_OK;
 }
 
+#define RING_WIDTH 8   /* px, at the very edge of the round glass */
+
+/* The battery ring: an arc the size of the screen, only its indicator drawn,
+ * from 12 o'clock clockwise, 36 degrees a segment. Over the moon, which
+ * drifts; the ring doesn't. */
+static void make_ring(lv_obj_t *screen)
+{
+    s_ring = lv_arc_create(screen);
+    lv_obj_set_size(s_ring, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    lv_obj_center(s_ring);
+    lv_arc_set_rotation(s_ring, 270);
+    lv_arc_set_bg_angles(s_ring, 0, 360);
+    lv_arc_set_range(s_ring, 0, SC_RING_SEGMENTS);
+    lv_arc_set_value(s_ring, 0);
+    lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(s_ring, 0, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(s_ring, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_ring, RING_WIDTH, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(SC_RING_COLOUR), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(s_ring, false, LV_PART_INDICATOR);
+    lv_obj_set_clickable(s_ring, false);
+    lv_obj_set_hidden(s_ring, true);
+}
+
+void sc_ui_ring(int segments)
+{
+    if (!s_ring || bsp_display_lock((uint32_t)-1) != ESP_OK) {
+        return;
+    }
+    if (segments < 0) {
+        lv_obj_set_hidden(s_ring, true);
+    } else {
+        lv_arc_set_value(s_ring, segments > SC_RING_SEGMENTS ? SC_RING_SEGMENTS : segments);
+        lv_obj_set_hidden(s_ring, false);
+    }
+    bsp_display_unlock();   /* LVGL redraws it while the moon is up; dark, the next moon does */
+}
+
 esp_err_t sc_ui_init(void)
 {
     lv_display_t *display = display_start();
@@ -299,6 +339,7 @@ esp_err_t sc_ui_init(void)
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(screen, on_click, LV_EVENT_CLICKED, NULL);
     esp_err_t err = draw_moon(screen);
+    make_ring(screen);
     lv_refr_now(NULL);   /* the black screen in the panel's memory */
     bsp_display_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "moon");
@@ -365,6 +406,7 @@ void sc_ui_tick(uint32_t now)
         if (out <= 0.0f) {
             if (bsp_display_lock((uint32_t)-1) == ESP_OK) {
                 lv_obj_set_hidden(s_moon, true);
+                lv_obj_set_hidden(s_ring, true);
                 lv_refr_now(NULL);   /* black in the panel's memory before LVGL stops */
                 bsp_display_unlock();
             }
