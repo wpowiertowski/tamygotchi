@@ -186,6 +186,15 @@ void sc_board_set_wake(void (*on_wake)(void))
     s_on_wake = on_wake;
 }
 
+int sc_board_battery_pct(void)
+{
+    uint8_t pct = 0;
+    if (pmu_rd(REG_BAT_PERCENT, &pct) != ESP_OK) {
+        return -1;
+    }
+    return pct > 100 ? 100 : pct;
+}
+
 bool sc_board_vbus(void)
 {
     uint8_t st1 = 0;

@@ -54,6 +54,15 @@ menu "sleepcast"
         range 1 100
         default 4
 
+    config SC_BATTERY_RING
+        bool "Battery ring while a story plays"
+        default y
+        help
+            Owner, 2026-12-17: a ring (the stars' dark orange) round the edge of the screen while
+            a story plays, 36 degrees for every 10 % of battery (rounded up),
+            from the top, clockwise. It glows with the moon, as dim. Read from
+            the PMU's fuel gauge as the story starts, then every minute.
+
     config SC_GLOW_MAX
         int "The moon's glow: highest panel brightness (percent)"
         range 1 100
