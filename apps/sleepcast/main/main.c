@@ -124,9 +124,12 @@ static void step(sc_event_t ev)
     }
 }
 
-/* USB power, read from the PMU every CONFIG_SC_USB_CHECK_MS: while it's
- * there, no light sleep, so a computer sees the board; if one doesn't take
- * the port within USB_REATTACH_MS, detach and attach once. */
+/* USB power, read from the PMU on every wake from idle and every
+ * CONFIG_SC_USB_CHECK_MS while awake: while it's there, no light sleep, so a
+ * computer sees the board (ESP-IDF switches the USB port off in light sleep);
+ * if one doesn't take the port within USB_REATTACH_MS, detach and attach
+ * once. Asleep on battery nothing checks: no wake source says USB came (the
+ * PMU's IRQ isn't wired), so a press of PWR, silent when idle, lets it see. */
 static void usb_watch(uint32_t now)
 {
     if (!s_usb_checked || now - s_usb_checked >= CONFIG_SC_USB_CHECK_MS) {
@@ -273,13 +276,17 @@ void app_main(void)
         /* 80 MHz while a story is on, no more (sc_power). With the moon only
          * glowing, the CPU drops to its idle clock between polls every 10 ms.
          * Idle and dark, buttons up: it sleeps until a button, a touch, the
-         * player or the console wakes it, or the USB check is due. */
+         * player or the console wakes it; on battery with no timeout. On USB
+         * it never light-sleeps, and wakes to see whether it's still there. */
         bool idle = s_state.mode == SC_IDLE && !s_state.glyph && !sc_ui_busy() && sc_board_buttons_up();
         sc_power_level(s_state.mode != SC_IDLE ? SC_POWER_AUDIO : SC_POWER_IDLE);
         if (idle) {
             sc_board_arm_wake();
-            const uint32_t wait = s_usb && !s_usb_kicked ? USB_SOON_MS : CONFIG_SC_USB_CHECK_MS;
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));
+            const TickType_t wait = !s_usb        ? portMAX_DELAY
+                                    : !s_usb_kicked ? pdMS_TO_TICKS(USB_SOON_MS)
+                                                    : pdMS_TO_TICKS(CONFIG_SC_USB_CHECK_MS);
+            ulTaskNotifyTake(pdTRUE, wait);
+            s_usb_checked = 0;   /* whatever woke it: look for USB now */
         } else {
             vTaskDelay(pdMS_TO_TICKS(POLL_MS));
         }

@@ -85,15 +85,17 @@ menu "sleepcast"
             nobody hears. Must be 80, 160 or 240.
 
     config SC_USB_CHECK_MS
-        int "How often to look for USB power (ms)"
+        int "How often to look for USB power while awake (ms)"
         range 1000 60000
         default 10000
         help
-            Idle and dark, the board light-sleeps, and a computer plugged in
-            then doesn't see it (2026-12-12). So it wakes this often to ask
-            the PMU whether USB power is there; while it is, it stays out of
-            light sleep (power is free) and the USB port works. The owner chose
-            10 s: at worst that long before a computer sees it.
+            ESP-IDF switches the USB port off in light sleep, so a computer
+            plugged in then doesn't see the board (2026-12-12). It asks the
+            PMU whether USB power is there on every wake from idle, and this
+            often while awake (a story, the moon, on USB); while it is, it
+            stays out of light sleep (power is free) and the USB port works.
+            Asleep on battery it doesn't wake to look (owner, 2026-12-17): a
+            press of PWR after plugging in, silent when idle, does it.
 
     config SC_GLYPH_MS
         int "How long the moon glows after a press or a touch, at least (ms)"
