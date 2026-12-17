@@ -291,7 +291,7 @@ static esp_err_t draw_moon(lv_obj_t *screen)
     return ESP_OK;
 }
 
-#define RING_WIDTH 8   /* px, at the very edge of the round glass */
+#define RING_WIDTH 4   /* px, at the very edge of the round glass (8 at first; owner: thinner) */
 
 /* The battery ring: an arc the size of the screen, only its indicator drawn,
  * from 12 o'clock clockwise, 36 degrees a segment. Over the moon, which
